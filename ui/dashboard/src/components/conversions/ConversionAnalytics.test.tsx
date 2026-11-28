@@ -1,0 +1,312 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import ConversionAnalytics from './ConversionAnalytics';
+import { formatChange, formatDuration, formatRate, periodDates, sortRows } from './analyticsFormat';
+import {
+  apiService,
+  BreakdownRow,
+  ConversionDto,
+  ConversionFunnel,
+  ConversionSummary,
+  ConversionTimeseries,
+} from '../../services/api';
+
+// Recharts measures its container, which is 0x0 in jsdom.
+jest.mock('recharts', () => {
+  const actual = jest.requireActual('recharts');
+  const R = jest.requireActual('react');
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: any) => <div>{R.cloneElement(children, { width: 600, height: 220 })}</div>,
+  };
+});
+
+jest.mock('../WorldMap', () => ({ __esModule: true, default: () => <div data-testid="world-map" /> }));
+
+jest.mock('../../services/api', () => ({
+  apiService: {
+    conversions: { stats: jest.fn() },
+    routes: { list: jest.fn() },
+  },
+}));
+
+const stats = apiService.conversions.stats as jest.Mock;
+const routesList = apiService.routes.list as jest.Mock;
+
+const conversion = (change: Partial<ConversionDto> = {}): ConversionDto => ({
+  id: 'c1',
+  workspaceId: 'w1',
+  name: 'Purchase',
+  status: 'Active',
+  version: 1,
+  publicKey: 'pk',
+  archivedSteps: [],
+  createdAt: '',
+  updatedAt: '',
+  currency: 'EUR',
+  windowDays: 30,
+  counting: 'Every',
+  domainId: 'd1',
+  allowedOrigins: [],
+  serverValuesOnly: false,
+  steps: [
+    { key: 'view', name: 'Viewed' },
+    { key: 'cart', name: 'Added to cart' },
+    { key: 'purchase', name: 'Purchased' },
+  ],
+  ...change,
+} as ConversionDto);
+
+const figures = (change = {}) => ({
+  conversions: 64,
+  clicks: 1000,
+  convertingClicks: 60,
+  rate: 0.06,
+  currencies: [
+    { currency: 'EUR', conversions: 60, netRevenue: '2911', averageValue: '48.5167', revenuePerClick: '2.911' },
+    { currency: 'USD', conversions: 4, netRevenue: '100', averageValue: '25', revenuePerClick: '0.1' },
+  ],
+  unattributed: 7,
+  ...change,
+});
+
+const summary = (change: Partial<ConversionSummary> = {}): ConversionSummary => ({
+  current: figures(),
+  previous: figures({ conversions: 32, clicks: 800, rate: 0.04 }),
+  incompleteFrom: '2026-03-28',
+  ...change,
+});
+
+const timeseries: ConversionTimeseries = {
+  incompleteFrom: '2026-03-29',
+  days: ['2026-03-27', '2026-03-28', '2026-03-29', '2026-03-30'].map((date, i) => ({
+    date,
+    conversions: i,
+    revenue: { EUR: String(i * 10) },
+    clicks: 10,
+    convertingClicks: i,
+    rate: i / 10,
+    incomplete: i >= 2,
+  })),
+};
+
+const funnel: ConversionFunnel = {
+  stages: [
+    { step: '', clicks: 1000, observed: 1000, completion: null, medianMs: null, timedClicks: 0 },
+    { step: 'view', clicks: 420, observed: 408, completion: 0.42, medianMs: 240_000, timedClicks: 408 },
+    { step: 'cart', clicks: 180, observed: 180, completion: 180 / 420, medianMs: 4_200_000, timedClicks: 170 },
+    { step: 'purchase', clicks: 64, observed: 64, completion: 64 / 180, medianMs: null, timedClicks: 3 },
+  ],
+};
+
+const row = (key: string, conversions: number, eur: string, clicks: number | null = 100): BreakdownRow => ({
+  key,
+  clicks,
+  convertingClicks: conversions,
+  conversions,
+  rate: clicks ? conversions / clicks : null,
+  revenue: { EUR: eur },
+});
+
+const DATA: Record<string, unknown> = {
+  summary: summary(),
+  timeseries,
+  funnel,
+  'time-to-convert': [{ bucket: '<1h', clicks: 3 }, { bucket: '1-24h', clicks: 5 }],
+  routes: [row('r1', 10, '50'), row('r2', 4, '400'), row('r3', 7, '70')],
+  geographic: [row('DE', 12, '100')],
+  devices: [row('Mac', 9, '90'), row('iPhone', 3, '30')],
+  browsers: [row('Safari', 12, '120')],
+  sources: [row('browser', 24, '0', null), row('server', 82, '0', null)],
+};
+
+const respond = (overrides: Record<string, unknown> = {}) =>
+  stats.mockImplementation(async (_w: string, _c: string, kind: string) => ({ ...DATA, ...overrides })[kind]);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  respond();
+  routesList.mockResolvedValue({ data: [{ id: 'r1', link: 'go.example/a' }, { id: 'r2', link: 'go.example/b' }], pagination: {} });
+});
+
+const show = async (c = conversion()) => {
+  render(<ConversionAnalytics conversion={c} />);
+  await screen.findByText('Conversion rate', { selector: '.stats-label' });
+};
+
+const tile = (label: string) => screen.getByText(label, { selector: '.stats-label' }).closest('.stats-card') as HTMLElement;
+
+describe('key figures', () => {
+  test('show each figure with its change from the previous period', async () => {
+    await show();
+    expect(within(tile('Conversions')).getByText('64')).toBeInTheDocument();
+    expect(within(tile('Conversions')).getByText('+100% vs prior 30d')).toBeInTheDocument();
+    expect(within(tile('Conversion rate')).getByText('6.0%')).toBeInTheDocument();
+    expect(within(tile('Conversion rate')).getByText('60 of 1,000 clicks')).toBeInTheDocument();
+    expect(within(tile('Net revenue (EUR)')).getByText('€2,911.00')).toBeInTheDocument();
+    expect(within(tile('Average value')).getByText('€48.52')).toBeInTheDocument();
+    expect(within(tile('Revenue per click')).getByText('€2.91')).toBeInTheDocument();
+    expect(screen.getByText(/7 unattributed events/)).toBeInTheDocument();
+  });
+
+  test('asks for the last 30 UTC days by default', async () => {
+    await show();
+    const params = stats.mock.calls.find((c) => c[2] === 'summary')![3];
+    expect(params).toEqual(periodDates(30));
+  });
+
+  test('no data: the rate is unavailable, not zero, and no change is claimed', async () => {
+    const empty = figures({ conversions: 0, clicks: 0, convertingClicks: 0, rate: null, currencies: [], unattributed: 0 });
+    respond({ summary: summary({ current: empty, previous: empty }) });
+    await show();
+    expect(within(tile('Conversion rate')).getByText('Unavailable')).toBeInTheDocument();
+    expect(within(tile('Conversion rate')).getByText('No trackable clicks in this period')).toBeInTheDocument();
+    expect(within(tile('Conversions')).getByText('No earlier data')).toBeInTheDocument();
+    expect(screen.queryByText(/unattributed/)).not.toBeInTheDocument();
+  });
+
+  test('revenue is shown per currency, never added', async () => {
+    await show();
+    fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'USD' } });
+    expect(within(tile('Net revenue (USD)')).getByText('$100.00')).toBeInTheDocument();
+    expect(screen.queryByText('€3,011.00')).not.toBeInTheDocument();
+  });
+
+  test('a filter applies to every request and hides the unattributed count', async () => {
+    await show();
+    respond({ summary: summary({ current: figures({ unattributed: null }) }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'DE' } });
+    await waitFor(() => expect(stats.mock.calls.filter((c) => c[3].country === 'DE')).toHaveLength(9));
+    await waitFor(() => expect(screen.queryByText(/unattributed/)).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Filters \(1\)/ })).toBeInTheDocument();
+  });
+
+  test('filters are hidden until the Filters button opens them', async () => {
+    await show();
+    const toggle = screen.getByRole('button', { name: 'Filters' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByLabelText('Country')).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Country')).toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Country')).not.toBeVisible();
+  });
+
+  test('drafts explain that analytics start on activation', async () => {
+    render(<ConversionAnalytics conversion={conversion({ status: 'Draft' })} />);
+    expect(screen.getByText(/start once the conversion is activated/)).toBeInTheDocument();
+    expect(stats).not.toHaveBeenCalled();
+  });
+});
+
+describe('trends', () => {
+  test('each measure has a chart of its own, with one y-axis', async () => {
+    await show();
+    for (const title of ['Conversions', 'Conversion rate', 'Net revenue (EUR)']) {
+      const card = screen.getByRole('region', { name: title });
+      await waitFor(() => expect(card.querySelectorAll('.recharts-yAxis')).toHaveLength(1));
+    }
+  });
+
+  test('incomplete dates are marked and explained', async () => {
+    await show();
+    const card = screen.getByRole('region', { name: 'Conversion rate' });
+    expect(within(card).getByText(/Dotted from Mar 29: those clicks can still convert/)).toBeInTheDocument();
+    await waitFor(() => expect(card.querySelectorAll('path[stroke-dasharray="4 4"]').length).toBeGreaterThan(0));
+  });
+});
+
+describe('funnel', () => {
+  test('starts at trackable clicks and shows completion and median time', async () => {
+    await show();
+    const rows = within(screen.getByRole('region', { name: 'Funnel' })).getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('.cva-funnel-name')!.textContent)).toEqual([
+      'Trackable clicks', 'Viewed', 'Added to cart', 'Purchased',
+    ]);
+    expect(rows[1]).toHaveTextContent('420 · 42%');
+    expect(rows[1]).toHaveTextContent('median 4m');
+    expect(rows[2]).toHaveTextContent('median 1h 10m');
+  });
+
+  test('the tooltip separates observed and inferred clicks', async () => {
+    await show();
+    const view = within(screen.getByRole('region', { name: 'Funnel' })).getAllByRole('listitem')[1];
+    expect(within(view).getByRole('tooltip')).toHaveTextContent('Observed 408 · Inferred 12');
+    expect(view).toHaveTextContent('12 inferred');
+    expect(view).toHaveAttribute('aria-label', 'Viewed: 420 clicks: 408 observed, 12 inferred');
+  });
+
+  test('a dash stands in for a median of fewer than 5 clicks', async () => {
+    await show();
+    const purchase = within(screen.getByRole('region', { name: 'Funnel' })).getAllByRole('listitem')[3];
+    expect(purchase).toHaveTextContent('median –');
+  });
+});
+
+describe('breakdowns', () => {
+  test('routes sort by revenue in the selected currency, with route names', async () => {
+    await show();
+    const table = within(screen.getByRole('region', { name: 'Routes' })).getByRole('table');
+    const names = () => within(table).getAllByRole('row').slice(1).map((r) => r.querySelector('td')!.textContent);
+    await waitFor(() => expect(names()).toEqual(['go.example/a', 'r3', 'go.example/b']));
+    fireEvent.click(within(table).getByRole('button', { name: 'Revenue (EUR)' }));
+    expect(names()).toEqual(['go.example/b', 'r3', 'go.example/a']);
+    expect(within(table).getByRole('columnheader', { name: /Revenue/ })).toHaveAttribute('aria-sort', 'descending');
+    fireEvent.click(within(table).getByRole('button', { name: 'Revenue (EUR)' }));
+    expect(names()).toEqual(['go.example/a', 'r3', 'go.example/b']);
+  });
+
+  test('sources show both values as text', async () => {
+    await show();
+    const card = screen.getByRole('region', { name: 'Source' });
+    expect(card).toHaveTextContent('Browser 24 (23%)');
+    expect(card).toHaveTextContent('Server 82 (77%)');
+  });
+
+  test('values the pipeline could not tell read as Unknown', async () => {
+    respond({ geographic: [row('_unknown', 3, '30')], devices: [row('_unknown', 2, '20')] });
+    await show();
+    expect(within(screen.getByRole('region', { name: 'Countries' })).getByText('Unknown')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Devices' })).getByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('_unknown')).not.toBeInTheDocument();
+  });
+
+  test('empty breakdowns say so', async () => {
+    respond({ routes: [], geographic: [], devices: [], browsers: [], sources: [], 'time-to-convert': [{ bucket: '<1h', clicks: 0 }] });
+    await show();
+    for (const title of ['Routes', 'Countries', 'Devices', 'Browsers', 'Source', 'Time to convert']) {
+      expect(within(screen.getByRole('region', { name: title })).getAllByText('No conversions in this period.').length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('formatting', () => {
+  test('durations', () => {
+    expect(formatDuration(45_000)).toBe('45s');
+    expect(formatDuration(240_000)).toBe('4m');
+    expect(formatDuration(3_600_000)).toBe('1h');
+    expect(formatDuration(4_200_000)).toBe('1h 10m');
+    expect(formatDuration(2 * 86_400_000 + 3 * 3_600_000)).toBe('2d 3h');
+  });
+
+  test('rates and changes', () => {
+    expect(formatRate(null)).toBe('Unavailable');
+    expect(formatRate(0.064)).toBe('6.4%');
+    expect(formatRate(0.42)).toBe('42%');
+    expect(formatChange(5, 0, '30d').text).toBe('No earlier data');
+    expect(formatChange(5, null, '30d').text).toBe('No earlier data');
+    expect(formatChange(4, 2, '7d')).toEqual({ text: '+100% vs prior 7d', mod: 'positive' });
+  });
+
+  test('periods end today, in UTC', () => {
+    expect(periodDates(30, new Date('2026-03-30T23:30:00Z'))).toEqual({ from: '2026-03-01', to: '2026-03-30' });
+  });
+
+  test('sorting keeps ties in name order', () => {
+    const rows = [row('b', 1, '5'), row('a', 1, '5'), row('c', 2, '1')];
+    expect(sortRows(rows, 'conversions', 'EUR').map((r) => r.key)).toEqual(['c', 'a', 'b']);
+    expect(sortRows(rows, 'revenue', 'EUR', false).map((r) => r.key)).toEqual(['c', 'a', 'b']);
+  });
+});

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import Conversions from './Conversions';
 import { refundSnippet, scriptSnippet, serverSnippet, stepSnippet } from './snippets';
 import { validate } from './validation';
@@ -17,6 +17,7 @@ jest.mock('../../services/api', () => ({
       domains: jest.fn(),
       events: jest.fn(),
       sendTestEvent: jest.fn(),
+      stats: jest.fn(),
     },
     routes: { list: jest.fn() },
   },
@@ -69,6 +70,11 @@ function Path() {
   return <div data-testid="path">{useLocation().pathname}</div>;
 }
 
+function Back() {
+  const navigate = useNavigate();
+  return <a href="#back" onClick={(e) => { e.preventDefault(); navigate(-1); }}>Back</a>;
+}
+
 // Mounted like App does, under a splat route.
 function open(path: string) {
   const { Route, Routes } = require('react-router-dom');
@@ -78,6 +84,7 @@ function open(path: string) {
         <Route path="/conversions/*" element={<Conversions />} />
       </Routes>
       <Path />
+      <Back />
     </MemoryRouter>
   );
 }
@@ -96,6 +103,8 @@ beforeEach(() => {
   api.get.mockResolvedValue(conversion());
   api.domains.mockResolvedValue([{ id: 'd1', name: 'go.example.com', isShared: false, verified: true }]);
   api.events.mockResolvedValue({ items: [], hasMore: false });
+  // Analytics is tested on its own; here it only needs to stay loading.
+  api.stats.mockReturnValue(new Promise(() => {}) as any);
   (apiService.routes.list as jest.Mock).mockResolvedValue({
     data: [{ id: 'r1', link: 'promo', domain: { name: 'go.example.com' } }],
     pagination: { page: 1, pageSize: 50, totalCount: 1, totalPages: 1 },
@@ -161,6 +170,31 @@ describe('list', () => {
     }
   });
 
+  const links = (name: string) =>
+    within(screen.getAllByRole('row').find((r) => within(r).queryByRole('link', { name }))!)
+      .getAllByRole('link')
+      .filter((l) => l.textContent !== name)
+      .map((l) => [l.textContent, l.getAttribute('href')]);
+
+  it('opens each conversion on Stats, Install or Events', async () => {
+    api.list.mockResolvedValue([
+      conversion({ id: 'a', name: 'A', status: 'Active' }),
+      conversion({ id: 'd', name: 'D', status: 'Archived' }),
+    ]);
+    open('/conversions');
+    await screen.findByText('A');
+    expect(links('A')).toEqual([
+      ['Stats', '/conversions/a/analytics'],
+      ['Install', '/conversions/a/install'],
+      ['Events', '/conversions/a/events'],
+      ['Edit', '/conversions/a/edit'],
+    ]);
+    expect(links('D').map(([label]) => label)).toEqual(['Stats', 'Install', 'Events']);
+    fireEvent.click(screen.getAllByRole('link', { name: 'Events' })[0]);
+    await waitFor(() => expect(path()).toBe('/conversions/a/events'));
+    expect(await screen.findByRole('tab', { name: 'Events' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('lets Members look but not change', async () => {
     mockRole = 'Member';
     open('/conversions');
@@ -168,6 +202,7 @@ describe('list', () => {
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByText('New Conversion')).toBeNull();
     expect(screen.queryByText('Edit')).toBeNull();
+    expect(links('Purchase').map(([label]) => label)).toEqual(['Stats', 'Install', 'Events']);
   });
 
   it.each(['/conversions/new', '/conversions/c1/edit'])('sends Members away from %s', async (url) => {
@@ -344,6 +379,7 @@ describe('install view', () => {
     await waitFor(() => expect(button('Send test event')).toBeEnabled());
     fireEvent.click(button('Send test event'));
     expect(await screen.findByText('No events yet')).toBeInTheDocument();
+    expect(path()).toBe('/conversions/c1/events');
     expect(api.sendTestEvent).toHaveBeenCalledWith('go.example.com', 'pk_abc', 'cart');
   });
 
@@ -366,6 +402,54 @@ describe('install view', () => {
     for (const name of ['Rotate secret key', 'Activate', 'Archive']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
+  });
+});
+
+describe('detail tabs', () => {
+  const selected = () => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')?.textContent;
+
+  it.each([
+    ['analytics', 'Analytics'],
+    ['install', 'Install'],
+    ['events', 'Events'],
+  ])('/conversions/c1/%s opens on %s', async (tab, label) => {
+    open(`/conversions/c1/${tab}`);
+    await screen.findAllByRole('tab');
+    expect(selected()).toBe(label);
+  });
+
+  it('opens a draft on Install and any other conversion on Analytics', async () => {
+    const { unmount } = open('/conversions/c1');
+    await screen.findAllByRole('tab');
+    expect(selected()).toBe('Install');
+    unmount();
+    api.get.mockResolvedValue(conversion({ status: 'Active' }));
+    open('/conversions/c1');
+    await screen.findAllByRole('tab');
+    expect(selected()).toBe('Analytics');
+  });
+
+  it('sends an unknown tab to the conversion', async () => {
+    open('/conversions/c1/nope');
+    await waitFor(() => expect(path()).toBe('/conversions/c1'));
+    await screen.findAllByRole('tab');
+  });
+
+  it('puts the tab in the URL, so Back returns to the previous one', async () => {
+    api.get.mockResolvedValue(conversion({ status: 'Active' }));
+    open('/conversions/c1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Install' }));
+    expect(path()).toBe('/conversions/c1/install');
+    expect(selected()).toBe('Install');
+    fireEvent.click(screen.getByRole('tab', { name: 'Events' }));
+    expect(path()).toBe('/conversions/c1/events');
+    fireEvent.click(screen.getByText('Back'));
+    expect(path()).toBe('/conversions/c1/install');
+    expect(selected()).toBe('Install');
+    fireEvent.click(screen.getByText('Back'));
+    expect(path()).toBe('/conversions/c1');
+    expect(selected()).toBe('Analytics');
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
 });
 

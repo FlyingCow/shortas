@@ -38,3 +38,19 @@ pub trait CertificateLookup: Send + Sync {
     /// When the domain's current certificate expires, if it has one.
     async fn certificate_expiry(&self, domain: &str) -> anyhow::Result<Option<DateTime<Utc>>>;
 }
+
+/// Reads conversion statistics from the click aggregator. Does not check
+/// access: callers do.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
+#[async_trait]
+pub trait ConversionStatsSource: Send + Sync {
+    /// `kind` names the statistics, such as `summary`; `request` carries the
+    /// period, coverage, steps and segment.
+    async fn conversion_stats(
+        &self,
+        workspace_id: Uuid,
+        conversion_id: Uuid,
+        kind: &str,
+        request: &serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value>;
+}

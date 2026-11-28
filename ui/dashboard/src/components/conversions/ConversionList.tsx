@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Target } from 'lucide-react';
+import { BarChart3, Code2, ListChecks, Plus, Target } from 'lucide-react';
 import { apiService, ConversionDto } from '../../services/api';
 import LoadingSpinner from '../LoadingSpinner';
 import LifecycleActions from './LifecycleActions';
@@ -8,6 +8,13 @@ import StatusBadge from './StatusBadge';
 import { ConversionPageProps } from './Conversions';
 
 export const ACTIVATING_POLL_MS = 4000;
+
+// Open a conversion straight on one of its views; every role may look.
+const VIEWS = [
+  { tab: 'analytics', label: 'Stats', icon: BarChart3 },
+  { tab: 'install', label: 'Install', icon: Code2 },
+  { tab: 'events', label: 'Events', icon: ListChecks },
+] as const;
 
 const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage }) => {
   const [conversions, setConversions] = useState<ConversionDto[] | null>(null);
@@ -68,15 +75,15 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
       {!!conversions?.length && (
         <div className="table-container">
           <div className="table-wrapper">
-            <table className="unified-table">
+            <table className="unified-table cv-list">
               <thead>
                 <tr>
                   <th>Name</th>
                   <th>Status</th>
-                  <th>Steps</th>
-                  <th>Routes</th>
-                  <th>Window</th>
-                  {canManage && <th aria-label="Actions" />}
+                  <th className="cv-col-extra">Steps</th>
+                  <th className="cv-col-extra">Routes</th>
+                  <th className="cv-col-extra">Window</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -84,19 +91,23 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
                   <tr key={c.id}>
                     <td><Link className="cv-name" to={`/conversions/${c.id}`}>{c.name}</Link></td>
                     <td><StatusBadge status={c.status} /></td>
-                    <td>{c.steps.map((s) => s.name).join(' → ')}</td>
-                    <td>{c.routeIds ? c.routeIds.length : 'All'}</td>
-                    <td>{c.windowDays} days</td>
-                    {canManage && (
-                      <td>
-                        <div className="cv-actions">
-                          {c.status !== 'Archived' && (
-                            <Link className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/edit`}>Edit</Link>
-                          )}
-                          <LifecycleActions conversion={c} onChange={replace} />
-                        </div>
-                      </td>
-                    )}
+                    <td className="cv-col-extra">{c.steps.map((s) => s.name).join(' → ')}</td>
+                    <td className="cv-col-extra">{c.routeIds ? c.routeIds.length : 'All'}</td>
+                    <td className="cv-col-extra">{c.windowDays} days</td>
+                    <td className="cv-actions-cell">
+                      <div className="cv-actions">
+                        {VIEWS.map(({ tab, label, icon: Icon }) => (
+                          <Link key={tab} className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/${tab}`}>
+                            <Icon size={14} aria-hidden />
+                            {label}
+                          </Link>
+                        ))}
+                        {canManage && c.status !== 'Archived' && (
+                          <Link className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/edit`}>Edit</Link>
+                        )}
+                        {canManage && <LifecycleActions conversion={c} onChange={replace} />}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

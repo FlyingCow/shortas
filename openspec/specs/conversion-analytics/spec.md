@@ -1,10 +1,10 @@
-# Spec Delta
+# conversion-analytics Specification
 
 ## Purpose
 
 Shows workspace members how well their links convert, what they earn and where visitors drop off, using consistently defined figures.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Access to statistics
 Conversion statistics SHALL be available only to members of the conversion's workspace.
@@ -39,12 +39,27 @@ The rate SHALL be distinct converting clicks divided by trackable clicks made in
 - **WHEN** there are none in the period
 - **THEN** the rate is shown as unavailable, not zero
 
-#### Scenario: Window still open
-- **WHEN** recent clicks can still convert
-- **THEN** their dates are marked as incomplete
+### Requirement: Incomplete dates
+Click dates SHALL be marked incomplete while they are more recent than the conversion's typical time to convert, measured as the 90th percentile from click to final step and never less than 72 hours. When there is too little history to measure it, the attribution window SHALL be used instead.
+
+#### Scenario: Fast converters
+- **WHEN** 90% of conversions arrive within 2 days of the click and the window is 30 days
+- **THEN** only the last 3 days are marked incomplete, the 72-hour minimum applying
+
+#### Scenario: Slow converters
+- **WHEN** 90% of conversions arrive within 10 days of the click
+- **THEN** the last 10 days are marked incomplete
+
+#### Scenario: New conversion
+- **WHEN** there is too little history to measure the time to convert
+- **THEN** dates within the attribution window are marked incomplete
 
 ### Requirement: Funnel
-The funnel SHALL count a click at a step when it fired that step or any later one, counting each click once per step.
+The funnel SHALL start with trackable clicks on covered routes, then count a click at a step when it fired that step or any later one, counting each click once per step.
+
+#### Scenario: Clicks as the first stage
+- **WHEN** 1000 trackable clicks lead to 420 clicks reaching step 1
+- **THEN** the funnel shows 1000 clicks, then 420 at step 1 with 42% completion
 
 #### Scenario: Skipped step
 - **WHEN** a click fires the final step but not the first
@@ -54,12 +69,53 @@ The funnel SHALL count a click at a step when it fired that step or any later on
 - **WHEN** 100 clicks reach step 1 and 40 reach step 2
 - **THEN** the step 2 completion is 40% and drop-off 60%
 
+### Requirement: Time between steps
+The funnel SHALL show, for each step, the median time from the previous stage, using each click's first event at each step. Clicks inferred at a step SHALL be left out of the timings that involve that step.
+
+#### Scenario: Median shown
+- **WHEN** clicks take 1, 2 and 5 hours from cart to purchase
+- **THEN** the purchase step shows a median of 2 hours
+
+#### Scenario: Skipped step
+- **WHEN** a click goes from view straight to purchase
+- **THEN** it counts in neither the cart timing nor the purchase timing
+
+#### Scenario: Repeat events
+- **WHEN** a click fires the cart step twice
+- **THEN** its first cart event is used
+
+### Requirement: Segments
+The view SHALL let a member filter every figure by route, country, device and browser, applying the filter to clicks and conversions alike.
+
+#### Scenario: Country filter
+- **WHEN** a member filters by Germany
+- **THEN** the key figures, trends, funnel and breakdowns count only clicks from Germany and their conversions
+
+#### Scenario: Unattributed events with a filter
+- **WHEN** a filter is applied
+- **THEN** the unattributed count is hidden, because those events cannot be segmented
+
+#### Scenario: Filters collapsed
+- **WHEN** a member opens the view, at any screen width
+- **THEN** the filters are hidden behind a "Filters" button that shows how many filters are active, and clicking it shows or hides them
+
 ### Requirement: Currencies
 Revenue SHALL NOT be added across currencies.
 
 #### Scenario: Two currencies
 - **WHEN** a period has revenue in EUR and USD
 - **THEN** each is reported separately
+
+### Requirement: Refund dates
+A valid refund SHALL reduce revenue on the date of the conversion it refunds, not the date of the refund.
+
+#### Scenario: Refund in a later month
+- **WHEN** a 49 purchase on 3 March is refunded 20 on 10 April
+- **THEN** March net revenue is 29 and April is unchanged
+
+#### Scenario: Refund of an unattributed conversion
+- **WHEN** the refunded conversion is unattributed
+- **THEN** it reduces total net revenue but no route's revenue
 
 ### Requirement: Attributed figures
 Rate, funnel and breakdowns SHALL include attributed events only, and the number of unattributed events SHALL be shown separately. Test and rejected events SHALL be excluded.
@@ -74,6 +130,10 @@ The view SHALL show conversions, rate and revenue over time without plotting dif
 #### Scenario: Day without data
 - **WHEN** a day has no conversions
 - **THEN** it is shown as zero conversions
+
+#### Scenario: Incomplete dates in the rate chart
+- **WHEN** the period includes incomplete dates
+- **THEN** the rate line is drawn differently over them and the chart says why
 
 ### Requirement: Breakdowns
 The view SHALL show time to convert, top routes, countries, devices, browsers and browser versus server source.

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { apiService, ConversionDomainDto, ConversionDto } from '../../services/api';
 import LoadingSpinner from '../LoadingSpinner';
 import { ACTIVATING_POLL_MS } from './ConversionList';
+import ConversionAnalytics from './ConversionAnalytics';
 import { ConversionPageProps } from './Conversions';
 import EventLog from './EventLog';
 import InstallView from './InstallView';
@@ -10,12 +11,16 @@ import LifecycleActions from './LifecycleActions';
 import StatusBadge from './StatusBadge';
 import { errorMessage } from './validation';
 
+export type Tab = 'analytics' | 'install' | 'events';
+const TAB_LABELS: Record<Tab, string> = { analytics: 'Analytics', install: 'Install', events: 'Events' };
+const isTab = (t: string | undefined): t is Tab => !!t && t in TAB_LABELS;
+
 const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManage }) => {
-  const { id = '' } = useParams<{ id: string }>();
+  const { id = '', tab } = useParams<{ id: string; tab?: string }>();
+  const navigate = useNavigate();
   const [conversion, setConversion] = useState<ConversionDto | null>(null);
   const [domains, setDomains] = useState<ConversionDomainDto[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'install' | 'events'>('install');
 
   const load = useCallback(async () => {
     try {
@@ -41,11 +46,19 @@ const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManag
     return () => clearInterval(timer);
   }, [activating, load]);
 
+  // The tab lives in the URL, so it survives reload and Back and can be linked to.
+  if (tab !== undefined && !isTab(tab)) {
+    return <Navigate to={`/conversions/${id}`} replace />;
+  }
+  const setTab = (t: Tab) => navigate(`/conversions/${id}/${t}`);
+
   if (!conversion) {
     return error ? <div className="container"><div className="alert alert-error">{error}</div></div> : <LoadingSpinner message="Loading conversion..." />;
   }
 
   const domain = domains.find((d) => d.id === conversion.domainId)?.name;
+  // Drafts have nothing to analyse yet, so they open on the install view.
+  const shown: Tab = isTab(tab) ? tab : (conversion.status === 'Draft' ? 'install' : 'analytics');
   return (
     <div className="container">
       <div className="page-header">
@@ -65,18 +78,18 @@ const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManag
       </div>
 
       <div className="cv-tabs" role="tablist">
-        {(['install', 'events'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={`btn btn-sm ${tab === t ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setTab(t)}>
-            {t === 'install' ? 'Install' : 'Events'}
+        {(['analytics', 'install', 'events'] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={shown === t} className={`btn btn-sm ${shown === t ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setTab(t)}>
+            {TAB_LABELS[t]}
           </button>
         ))}
       </div>
 
-      {tab === 'install' ? (
+      {shown === 'analytics' && <ConversionAnalytics conversion={conversion} />}
+      {shown === 'install' && (
         <InstallView conversion={conversion} domain={domain} canManage={canManage} onChange={setConversion} onTestSent={() => setTab('events')} />
-      ) : (
-        <EventLog conversion={conversion} />
       )}
+      {shown === 'events' && <EventLog conversion={conversion} />}
     </div>
   );
 };

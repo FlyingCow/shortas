@@ -5,7 +5,9 @@ use salvo::prelude::*;
 use sqlx::PgPool;
 use std::sync::Arc;
 
-use crate::application::services::{ConversionService, CoverageSignal, CoverageSync, RouteService};
+use crate::application::services::{
+    ConversionService, ConversionStatsService, CoverageSignal, CoverageSync, RouteService,
+};
 use crate::domain::traits::{
     CertificateRepository, ConversionRepository, DomainRepository, InvitationRepository, NotificationRepository,
     OutboxRepository, RouteRepository, UserRepository, WorkspaceRepository,
@@ -38,6 +40,7 @@ pub struct AppState {
     pub route_service: Arc<RouteService>,
     pub conversion_repo: Arc<dyn ConversionRepository>,
     pub conversion_service: Arc<ConversionService>,
+    pub conversion_stats_service: Arc<ConversionStatsService>,
     /// Sends conversion coverage to the router; `main` runs it.
     pub coverage_sync: Arc<CoverageSync>,
     /// Wakes `coverage_sync` after a write that may change coverage.
@@ -99,6 +102,10 @@ impl AppState {
             click_router.clone(),
             coverage_signal.clone(),
         ));
+        let conversion_stats_service = Arc::new(ConversionStatsService::new(
+            conversion_service.clone(),
+            click_aggregator.clone(),
+        ));
         let coverage_sync = Arc::new(CoverageSync::new(
             route_service.clone(),
             conversion_repo.clone(),
@@ -118,6 +125,7 @@ impl AppState {
             route_service,
             conversion_repo,
             conversion_service,
+            conversion_stats_service,
             coverage_sync,
             coverage_signal,
             click_router,

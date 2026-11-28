@@ -861,6 +861,24 @@ impl ClickAggregatorClient {
     }
 }
 
+#[async_trait::async_trait]
+impl crate::domain::traits::ConversionStatsSource for ClickAggregatorClient {
+    async fn conversion_stats(
+        &self,
+        workspace_id: uuid::Uuid,
+        conversion_id: uuid::Uuid,
+        kind: &str,
+        request: &serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        let url = format!(
+            "{}/v1/workspaces/{workspace_id}/conversions/{conversion_id}/stats/{kind}",
+            self.base_url
+        );
+        let response = self.client.post(&url).json(request).send().await?;
+        self.handle_response(response).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

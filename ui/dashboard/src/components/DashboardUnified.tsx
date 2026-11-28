@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AreaChart,
@@ -41,6 +41,7 @@ import { getCountryDisplayName } from '../utils/countries';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import LoadingSpinner from './LoadingSpinner';
 import WorldMap from './WorldMap';
+import ConversionsTile from './conversions/ConversionsTile';
 import './DesignSystem.css';
 
 // Dashboard-specific widgets not covered by the shared DesignSystem.css
@@ -374,7 +375,7 @@ const dateRanges = [
 ];
 
 const Dashboard: React.FC = () => {
-  const { currentWorkspaceId } = useWorkspace();
+  const { currentWorkspaceId, workspaces } = useWorkspace();
   const [analytics, setAnalytics] = useState<ClickAnalytics | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [prevTotals, setPrevTotals] = useState<PeriodTotals | null>(null);
@@ -389,6 +390,14 @@ const Dashboard: React.FC = () => {
   const [dateRange, setDateRange] = useState('7d');
 
   const periodLabel = dateRanges.find((r) => r.value === dateRange)?.periodLabel || dateRange;
+  const canManageConversions = workspaces.find((w) => w.id === currentWorkspaceId)?.userRole !== 'Member';
+  // The same UTC days the click figures use.
+  const conversionPeriod = useMemo(() => {
+    const now = new Date();
+    const hours = { '24h': 24, '7d': 7 * 24, '30d': 30 * 24, '90d': 90 * 24 }[dateRange] ?? 7 * 24;
+    const from = new Date(now.getTime() - hours * 3_600_000);
+    return { from: from.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
+  }, [dateRange]);
 
   const fetchDashboardData = useCallback(async () => {
     try {
@@ -692,6 +701,18 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {currentWorkspaceId && (
+          <div className="section">
+            <ConversionsTile
+              workspaceId={currentWorkspaceId}
+              from={conversionPeriod.from}
+              to={conversionPeriod.to}
+              periodLabel={periodLabel}
+              canManage={canManageConversions}
+            />
+          </div>
+        )}
 
         {/* Needs Attention */}
         <div className="section">
