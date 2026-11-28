@@ -30,8 +30,8 @@ const Conversions: React.FC = () => {
     <Routes key={workspace.id}>
       <Route index element={<ConversionList {...props} />} />
       <Route path="new" element={canManage ? <ConversionEditor {...props} /> : <Navigate to="/conversions" replace />} />
-      <Route path=":id" element={<ConversionDetail {...props} />} />
       <Route path=":id/edit" element={canManage ? <ConversionEditor {...props} /> : <Navigate to="/conversions" replace />} />
+      <Route path=":id/:tab?" element={<ConversionDetail {...props} />} />
       <Route path="*" element={<Navigate to="/conversions" replace />} />
     </Routes>
   );

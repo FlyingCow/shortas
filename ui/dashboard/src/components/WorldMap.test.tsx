@@ -39,10 +39,10 @@ describe('WorldMap', () => {
     expect(screen.getByTestId('geo-france')).toHaveAttribute('data-fill', '#93c5fd');
   });
 
-  it('colors a country with no matching data as neutral gray', () => {
+  it('colors a country with no matching data with the theme neutral', () => {
     render(<WorldMap data={[{ name: 'us', clicks: 100, percentage: 50 }]} />);
 
-    expect(screen.getByTestId('geo-atlantis')).toHaveAttribute('data-fill', '#e5e7eb');
+    expect(screen.getByTestId('geo-atlantis')).toHaveAttribute('data-fill', 'var(--bg-tertiary)');
   });
 
   it('shows a tooltip with clicks and percentage on hover, and hides it on mouse leave', () => {

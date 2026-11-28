@@ -18,6 +18,10 @@ jest.mock('../services/api', () => ({
       list: jest.fn(),
       listShared: jest.fn(),
     },
+    // The route's conversions section has tests of its own.
+    conversions: {
+      routeSummary: () => Promise.resolve([]),
+    },
     clickstream: {
       getDailyStats: jest.fn(),
       getGeographicStats: jest.fn(),

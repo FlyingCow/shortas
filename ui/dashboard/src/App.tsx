@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+// Global styles load before any component, so a component's own rules win
+// over these at equal specificity.
+import './App.css';
+import './components/DesignSystem.css';
 import keycloak, { keycloakInitOptions, initializeKeycloak, keycloakLoginOptions } from './config/keycloak';
 import { useMockData } from './config/development';
 import { apiService } from './services/api';
@@ -19,8 +23,6 @@ import LoggedOut from './components/LoggedOut';
 import KeycloakError from './components/KeycloakError';
 import InitializationWizard from './components/InitializationWizard';
 import InviteAccept from './components/InviteAccept';
-import './App.css';
-import './components/DesignSystem.css';
 
 interface AppState {
   keycloakInitialized: boolean;

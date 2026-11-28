@@ -25,7 +25,7 @@ All paths are under `/api/v1`.
 | `routes` | Create, edit, bulk-edit and search short links; QR settings; unblock |
 | `domains` | Custom domains, DNS instructions, verification, shared domains |
 | `workspaces` | Workspaces, members and roles, invitations |
-| `workspaces/{id}/conversions` | Conversions: definition, lifecycle and keys |
+| `workspaces/{id}/conversions` | Conversions: definition, lifecycle, keys and statistics |
 | `invitations` | Accept or decline an invitation |
 | `notifications` | In-app notification list and read state |
 | `certificates` | TLS certificates issued for your domains |
@@ -97,6 +97,54 @@ curl "$API/api/v1/workspaces/$WORKSPACE/conversions/$CONVERSION/events?limit=50&
 - Repeated events are shown once. Rejected events are kept for 30 days.
 
 `GET workspaces/{id}/conversions/domains` lists the domains Owners and Admins can choose, and for Members those in use. `GET domains/{id}/conversions` lists the running conversions that removing a domain of yours would stop.
+
+### Conversion statistics
+
+Members can read a conversion's statistics:
+
+```bash
+curl "$API/api/v1/workspaces/$WORKSPACE/conversions/$CONVERSION/stats/summary?from=2026-03-01&to=2026-03-30" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+The last path segment is one of:
+
+| Statistics | Returns |
+|---|---|
+| `summary` | Key figures for the period and the one of equal length before it, and `incompleteFrom` |
+| `timeseries` | One entry per day, with days without data as zero |
+| `funnel` | Trackable clicks, then each step: clicks, observed clicks, completion, median time from the previous stage |
+| `time-to-convert` | Converting clicks in `<1h`, `1-24h`, `1-3d`, `3-7d` and `7d+` |
+| `routes`, `geographic`, `devices`, `browsers`, `sources` | One row per route, country, device, browser or source (`browser` or `server`) |
+
+Query parameters:
+
+- `from` and `to` are UTC days, both included. The default is the last 30 days, and the longest period is 366 days.
+- `routeId`, `country`, `device` and `browser` filter every figure: clicks and conversions alike. Unattributed events cannot be filtered, so they are left out and `unattributed` is `null`.
+
+How the figures are defined:
+
+- **Trackable clicks** are clicks on the conversion's routes whose destination received a click ID. They are the denominator of every rate. When the conversion's routes change, the current routes apply to the whole period.
+- **Conversions** are final-step events, counted on the day the event occurred. They include unattributed events unless a filter is set. Test and rejected events never count.
+- **Conversion rate** is distinct converting clicks divided by trackable clicks, both counted on the day of the click. A Monday click that converts on Friday raises Monday's rate. Without trackable clicks the rate is `null`, not zero.
+- **Net revenue** is the sum of final-step values less valid refunds, per currency. It is never added across currencies. A refund counts on the date of the conversion it refunds: refunding part of a March purchase in April lowers March and leaves April unchanged. A refund of an unattributed conversion lowers the total but no route.
+- **Average value** is net revenue divided by conversions in that currency.
+- **Revenue per click** is the attributed net revenue of the period's clicks divided by trackable clicks.
+- **Incomplete dates.** Clicks can convert until the attribution window ends, and an event can become attributed up to 72 hours after it is received. Click dates on or after `incompleteFrom` can still rise, and each such day has `incomplete: true`. `incompleteFrom` is today less the time within which 90% of this conversion's clicks convert, measured over the last 90 days. That time is never less than 72 hours or more than the window. With fewer than 50 conversions in those 90 days, the window is used.
+- **Funnel.** A click counts at a step when it fired that step or any later one. `observed` counts clicks that fired the step themselves; the difference is inferred. `completion` is the share of the previous stage. `medianMs` is the median time from the previous stage, using each click's first event at each step, over clicks observed at both stages (`timedClicks`). It is `null` below 5 such clicks.
+- **Breakdowns** count attributed events by the day of the click, with net revenue per currency. Sources have no click count.
+
+Two summaries span conversions:
+
+```bash
+# Every conversion except drafts: totals, revenue per currency, and each conversion's summary
+curl "$API/api/v1/workspaces/$WORKSPACE/conversions/stats/summary?from=2026-03-01&to=2026-03-30" \
+  -H "Authorization: Bearer $TOKEN"
+
+# Each conversion covering a route, counting only that route's clicks
+curl "$API/api/v1/workspaces/$WORKSPACE/conversions/routes/$ROUTE/summary" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 Receiving events from sites and servers is described in [Conversion tracking](conversion-tracking).
 

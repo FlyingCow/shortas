@@ -7,7 +7,9 @@ use uuid::Uuid;
 use crate::application::dto::{
     ConversionDomainDto, ConversionDto, ConversionInputDto, ConversionWithSecretDto, UpdateConversionDto,
 };
-use crate::application::services::ConversionService;
+use crate::application::services::{
+    ConversionService, ConversionSummaryItem, StatsParams, WorkspaceConversionSummary,
+};
 use crate::domain::entities::{ApiError, Conversion, Result};
 use crate::presentation::middleware::{
     render_created, render_error, render_success, DepotExt, UserExt,
@@ -26,12 +28,15 @@ pub fn conversions_controller() -> Router {
         .post(create_conversion)
         .options(cors_preflight)
         .push(action("domains").get(list_conversion_domains))
+        .push(action("stats/summary").get(get_workspace_conversion_summary))
+        .push(action("routes/{route_id}/summary").get(get_route_conversion_summary))
         .push(
             Router::with_path("{conversion_id}")
                 .get(get_conversion)
                 .put(update_conversion)
                 .options(cors_preflight)
                 .push(action("events").get(list_conversion_events))
+                .push(action("stats/{kind}").get(get_conversion_stats))
                 .push(action("activate").post(activate_conversion))
                 .push(action("pause").post(pause_conversion))
                 .push(action("archive").post(archive_conversion))
@@ -362,6 +367,128 @@ pub async fn list_domain_conversions(req: &mut Request, depot: &mut Depot, res: 
             res,
             list.into_iter().map(ConversionDto::from).collect::<Vec<_>>(),
         ),
+        Err(e) => render_error(res, e),
+    }
+}
+
+/// Period and segment from the query: `from`, `to` (YYYY-MM-DD, UTC,
+/// inclusive), `routeId`, `country`, `device`, `browser`.
+fn stats_params(req: &Request) -> Result<StatsParams> {
+    let date = |name: &str| -> Result<Option<chrono::NaiveDate>> {
+        req.query::<String>(name)
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse()
+                    .map_err(|_| ApiError::validation(format!("{name} must be a date (YYYY-MM-DD)")))
+            })
+            .transpose()
+    };
+    Ok(StatsParams {
+        from: date("from")?,
+        to: date("to")?,
+        route_id: req.query("routeId"),
+        country: req.query("country"),
+        device: req.query("device"),
+        browser: req.query("browser"),
+    })
+}
+
+fn stats_service(depot: &Depot) -> Result<&crate::application::services::ConversionStatsService> {
+    Ok(&depot
+        .app_state()
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .conversion_stats_service)
+}
+
+/// Conversion statistics.
+#[endpoint(
+    operation_id = "get_conversion_stats",
+    summary = "Get conversion statistics",
+    description = "`kind` is `summary`, `timeseries`, `funnel`, `time-to-convert`, `routes`, \
+        `geographic`, `devices`, `browsers` or `sources`. Days are UTC. The figures are defined in \
+        the API documentation.",
+    tags("Conversions"),
+    parameters(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("conversion_id" = String, Path, description = "Conversion ID"),
+        ("kind" = String, Path, description = "Which statistics"),
+        ("from" = Option<String>, Query, description = "First day (default: 29 days before `to`)"),
+        ("to" = Option<String>, Query, description = "Last day, inclusive (default: today); at most 366 days"),
+        ("routeId" = Option<String>, Query, description = "Only this route's clicks"),
+        ("country" = Option<String>, Query, description = "Only clicks from this country"),
+        ("device" = Option<String>, Query, description = "Only clicks from this device family"),
+        ("browser" = Option<String>, Query, description = "Only clicks from this browser family")
+    ),
+    responses(
+        (status_code = 200, description = "Statistics"),
+        (status_code = 400, description = "Invalid period"),
+        (status_code = 404, description = "Not a conversion of a workspace of yours, or unknown kind")
+    )
+)]
+pub async fn get_conversion_stats(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    let result = async {
+        let c = context(req, depot)?;
+        let kind: String = req.param("kind").unwrap_or_default();
+        stats_service(depot)?
+            .stats(c.workspace_id, conversion_id(req)?, &kind, &stats_params(req)?, &c.user_id)
+            .await
+    };
+    match result.await {
+        Ok(v) => render_success(res, v),
+        Err(e) => render_error(res, e),
+    }
+}
+
+/// Conversions and revenue across a workspace's conversions.
+#[endpoint(
+    operation_id = "get_workspace_conversion_summary",
+    summary = "Get workspace conversion summary",
+    description = "Totals of the period and the one before it, and each conversion's key figures. \
+        Drafts are left out. Revenue is never added across currencies.",
+    tags("Conversions"),
+    parameters(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("from" = Option<String>, Query, description = "First day (default: 29 days before `to`)"),
+        ("to" = Option<String>, Query, description = "Last day, inclusive (default: today)")
+    ),
+    responses((status_code = 200, description = "Summary", body = WorkspaceConversionSummary))
+)]
+pub async fn get_workspace_conversion_summary(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    let result = async {
+        let c = context(req, depot)?;
+        stats_service(depot)?
+            .workspace_summary(c.workspace_id, &stats_params(req)?, &c.user_id)
+            .await
+    };
+    match result.await {
+        Ok(v) => render_success(res, v),
+        Err(e) => render_error(res, e),
+    }
+}
+
+/// Key figures of each conversion covering a route, from that route's clicks.
+#[endpoint(
+    operation_id = "get_route_conversion_summary",
+    summary = "Get a route's conversions",
+    tags("Conversions"),
+    parameters(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("route_id" = String, Path, description = "Route ID"),
+        ("from" = Option<String>, Query, description = "First day (default: 29 days before `to`)"),
+        ("to" = Option<String>, Query, description = "Last day, inclusive (default: today)")
+    ),
+    responses((status_code = 200, description = "Conversions covering the route", body = Vec<ConversionSummaryItem>))
+)]
+pub async fn get_route_conversion_summary(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    let result = async {
+        let c = context(req, depot)?;
+        let route_id = uuid_param(req, "route_id", "route")?;
+        stats_service(depot)?
+            .route_summary(c.workspace_id, route_id, &stats_params(req)?, &c.user_id)
+            .await
+    };
+    match result.await {
+        Ok(v) => render_success(res, v),
         Err(e) => render_error(res, e),
     }
 }

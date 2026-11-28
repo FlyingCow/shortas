@@ -511,6 +511,114 @@ export interface ConversionLogItem {
   receivedAt: string;
 }
 
+// Conversion statistics. Days are UTC dates (YYYY-MM-DD); money is a decimal
+// string, never added across currencies.
+export type ConversionStatsKind =
+  | 'summary' | 'timeseries' | 'funnel' | 'time-to-convert'
+  | 'routes' | 'geographic' | 'devices' | 'browsers' | 'sources';
+
+export interface ConversionStatsParams {
+  from?: string;
+  to?: string;
+  routeId?: string;
+  country?: string;
+  device?: string;
+  browser?: string;
+}
+
+export interface CurrencyFigures {
+  currency: string;
+  conversions: number;
+  netRevenue: string;
+  averageValue: string | null;
+  revenuePerClick: string | null;
+}
+
+export interface ConversionFigures {
+  conversions: number;
+  clicks: number;
+  convertingClicks: number;
+  /** Null without trackable clicks. */
+  rate: number | null;
+  currencies: CurrencyFigures[];
+  /** Null when a segment filter is set. */
+  unattributed: number | null;
+}
+
+export interface ConversionSummary {
+  current: ConversionFigures;
+  previous: ConversionFigures;
+  /** Click dates from this one on can still change. */
+  incompleteFrom: string;
+}
+
+export interface ConversionDay {
+  date: string;
+  conversions: number;
+  revenue: Record<string, string>;
+  clicks: number;
+  convertingClicks: number;
+  rate: number | null;
+  incomplete: boolean;
+}
+
+export interface ConversionTimeseries {
+  days: ConversionDay[];
+  incompleteFrom: string;
+}
+
+export interface FunnelStage {
+  /** Empty for the trackable clicks stage. */
+  step: string;
+  clicks: number;
+  observed: number;
+  completion: number | null;
+  medianMs: number | null;
+  timedClicks: number;
+}
+
+export interface ConversionFunnel {
+  stages: FunnelStage[];
+}
+
+export interface TimeToConvertBucket {
+  bucket: string;
+  clicks: number;
+}
+
+export interface BreakdownRow {
+  key: string;
+  /** Null for sources, which clicks do not have. */
+  clicks: number | null;
+  convertingClicks: number;
+  conversions: number;
+  rate: number | null;
+  revenue: Record<string, string>;
+}
+
+export interface ConversionStatsByKind {
+  summary: ConversionSummary;
+  timeseries: ConversionTimeseries;
+  funnel: ConversionFunnel;
+  'time-to-convert': TimeToConvertBucket[];
+  routes: BreakdownRow[];
+  geographic: BreakdownRow[];
+  devices: BreakdownRow[];
+  browsers: BreakdownRow[];
+  sources: BreakdownRow[];
+}
+
+export interface ConversionSummaryItem {
+  conversion: { id: string; name: string; status: ConversionStatus; currency: string };
+  summary: ConversionSummary;
+}
+
+export interface WorkspaceConversionSummary {
+  current: { conversions: number; revenue: Record<string, string> };
+  previous: { conversions: number; revenue: Record<string, string> };
+  items: ConversionSummaryItem[];
+}
+
 export interface ConversionLog {
   items: ConversionLogItem[];
   hasMore: boolean;
@@ -967,6 +1075,26 @@ export const apiService = {
       const response = await routerApi.get(`/workspaces/${workspaceId}/conversions/${id}/events`, {
         params: { limit, offset },
       });
+      return response.data;
+    },
+
+    stats: async <K extends ConversionStatsKind>(
+      workspaceId: string,
+      id: string,
+      kind: K,
+      params: ConversionStatsParams
+    ): Promise<ConversionStatsByKind[K]> => {
+      const response = await routerApi.get(`/workspaces/${workspaceId}/conversions/${id}/stats/${kind}`, { params });
+      return response.data;
+    },
+
+    workspaceSummary: async (workspaceId: string, params: { from?: string; to?: string }): Promise<WorkspaceConversionSummary> => {
+      const response = await routerApi.get(`/workspaces/${workspaceId}/conversions/stats/summary`, { params });
+      return response.data;
+    },
+
+    routeSummary: async (workspaceId: string, routeId: string, params: { from?: string; to?: string }): Promise<ConversionSummaryItem[]> => {
+      const response = await routerApi.get(`/workspaces/${workspaceId}/conversions/routes/${routeId}/summary`, { params });
       return response.data;
     },
 

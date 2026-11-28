@@ -37,6 +37,7 @@ import { getCountryDisplayName } from '../utils/countries';
 import LoadingSpinner from './LoadingSpinner';
 import Dropdown from './Dropdown';
 import WorldMap from './WorldMap';
+import RouteConversions from './conversions/RouteConversions';
 import RouteForm from './RouteForm';
 import QRCodeDesigner from './QRCodeDesigner';
 import './DesignSystem.css';
@@ -1666,6 +1667,17 @@ const RoutesWithSidebar: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                {currentWorkspaceId && selectedRoute.id && (
+                  <div className="section">
+                    <RouteConversions
+                      workspaceId={currentWorkspaceId}
+                      routeId={selectedRoute.id}
+                      range={timeRange}
+                      canManage={workspaces.find((w) => w.id === currentWorkspaceId)?.userRole !== 'Member'}
+                    />
+                  </div>
+                )}
 
                 {/* Daily Clicks - Full Width Area Chart */}
                 <div className="section">

@@ -18,6 +18,8 @@ interface WorldMapProps {
   /** Maximum rendered height in px. The map otherwise scales with its
    *  container's width at the projection's 2:1 aspect ratio. */
   height?: number;
+  /** What the values count, in the tooltip. */
+  valueLabel?: string;
 }
 
 /** The ComposableMap viewBox below is 800x400. */
@@ -56,7 +58,7 @@ function dataKeyForTopology(item: CountryData): string {
   return getCountryTopologyKey(item.name);
 }
 
-const WorldMap: React.FC<WorldMapProps> = ({ data, height = 400 }) => {
+const WorldMap: React.FC<WorldMapProps> = ({ data, height = 400, valueLabel = 'Clicks' }) => {
   const [hoveredCountry, setHoveredCountry] = useState<string | null>(null);
   const [mousePosition, setMousePosition] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ const WorldMap: React.FC<WorldMapProps> = ({ data, height = 400 }) => {
 
   const getCountryColor = useCallback((countryName: string) => {
     const match = countryDataMap.get(getCountryTopologyKey(countryName));
-    if (!match) return '#e5e7eb';
+    if (!match) return 'var(--bg-tertiary)';
 
     const maxClicks = Math.max(...data.map(d => d.clicks));
     const intensity = match.clicks / maxClicks;
@@ -119,7 +121,7 @@ const WorldMap: React.FC<WorldMapProps> = ({ data, height = 400 }) => {
                   style={{
                     default: {
                       fill: getCountryColor(countryName),
-                      stroke: '#d1d5db',
+                      stroke: 'var(--border-primary)',
                       strokeWidth: 0.5,
                       outline: 'none',
                     },
@@ -181,7 +183,7 @@ const WorldMap: React.FC<WorldMapProps> = ({ data, height = 400 }) => {
               justifyContent: 'space-between',
               marginBottom: '0.25rem'
             }}>
-              <span style={{ color: 'var(--text-muted)' }}>Clicks:</span>
+              <span style={{ color: 'var(--text-muted)' }}>{valueLabel}:</span>
               <span style={{
                 fontWeight: '600',
                 color: 'var(--text-primary)'
