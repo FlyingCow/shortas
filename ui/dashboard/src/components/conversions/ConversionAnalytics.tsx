@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -22,9 +22,11 @@ import {
   ConversionStatsParams,
   ConversionSummary,
   ConversionTimeseries,
+  RouteDto,
   TimeToConvertBucket,
 } from '../../services/api';
 import { getCountryDisplayName as countryName } from '../../utils/countries';
+import Dropdown from '../Dropdown';
 import LoadingSpinner from '../LoadingSpinner';
 import WorldMap from '../WorldMap';
 import {
@@ -411,12 +413,20 @@ const TimeToConvert: React.FC<{ buckets: TimeToConvertBucket[] }> = ({ buckets }
 
 // ---------------------------------------------------------------------------
 
-const FILTERS: { key: keyof Segment; label: string }[] = [
-  { key: 'routeId', label: 'Route' },
-  { key: 'country', label: 'Country' },
-  { key: 'device', label: 'Device' },
-  { key: 'browser', label: 'Browser' },
+const FILTERS: { key: keyof Segment; label: string; all: string }[] = [
+  { key: 'routeId', label: 'Route', all: 'All routes' },
+  { key: 'country', label: 'Country', all: 'All countries' },
+  { key: 'device', label: 'Device', all: 'All devices' },
+  { key: 'browser', label: 'Browser', all: 'All browsers' },
 ];
+
+// The route list takes at most 100 IDs a request.
+const ROUTE_PAGE = 100;
+const ROUTE_SEARCH_PAGE = 20;
+const ROUTE_SEARCH_DEBOUNCE_MS = 250;
+
+// Dropdown menus are portalled to <body>, so they are outside the panel in the DOM.
+const DROPDOWN_MENU = '.app-select-menu';
 
 const keys = (rows: BreakdownRow[]) => rows.map((r) => r.key).filter(Boolean);
 
@@ -428,6 +438,9 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement>(null);
+  const filtersToggleRef = useRef<HTMLButtonElement>(null);
+  const filtersPanelRef = useRef<HTMLDivElement>(null);
   const [options, setOptions] = useState<Options>({ routeId: [], country: [], device: [], browser: [] });
   const [routeNames, setRouteNames] = useState<Record<string, string>>({});
 
@@ -462,13 +475,88 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
     };
   }, [conversion.workspaceId, conversion.id, days, segment, draft]);
 
+  // Route names are looked up for the routes on show, a page of IDs at a time,
+  // so workspaces with many routes still get names rather than IDs.
+  const requestedNames = useRef(new Set<string>());
+  const addNames = useCallback(
+    (routes: RouteDto[]) =>
+      setRouteNames((names) => ({ ...names, ...Object.fromEntries(routes.filter((r) => r.id).map((r) => [r.id!, r.link])) })),
+    []
+  );
   useEffect(() => {
-    if (draft) return;
-    apiService.routes
-      .list({ workspaceId: conversion.workspaceId, page: 1, pageSize: 100 })
-      .then((page) => setRouteNames(Object.fromEntries(page.data.filter((r) => r.id).map((r) => [r.id!, r.link]))))
-      .catch(() => undefined);
-  }, [conversion.workspaceId, draft]);
+    if (!data) return;
+    const wanted = [...data.routes.map((r) => r.key), ...options.routeId, ...(segment.routeId ? [segment.routeId] : [])];
+    const missing = Array.from(new Set(wanted)).filter((id) => id !== UNKNOWN && !requestedNames.current.has(id));
+    if (!missing.length) return;
+    missing.forEach((id) => requestedNames.current.add(id));
+    for (let i = 0; i < missing.length; i += ROUTE_PAGE) {
+      const ids = missing.slice(i, i + ROUTE_PAGE);
+      apiService.routes
+        .list({ workspaceId: conversion.workspaceId, ids, pageSize: ROUTE_PAGE })
+        .then((page) => addNames(page.data))
+        .catch(() => ids.forEach((id) => requestedNames.current.delete(id)));
+    }
+  }, [data, options.routeId, segment.routeId, conversion.workspaceId, addNames]);
+
+  // The Route filter searches the workspace's routes on the server.
+  const [routeQuery, setRouteQuery] = useState('');
+  const [routeResults, setRouteResults] = useState<string[] | null>(null);
+  const [routeSearching, setRouteSearching] = useState(false);
+  useEffect(() => {
+    const q = routeQuery.trim();
+    if (!q) {
+      setRouteResults(null);
+      setRouteSearching(false);
+      return;
+    }
+    let current = true;
+    setRouteSearching(true);
+    const scope = conversion.routeIds;
+    const timer = setTimeout(() => {
+      apiService.routes
+        .list({
+          workspaceId: conversion.workspaceId,
+          search: q,
+          pageSize: ROUTE_SEARCH_PAGE,
+          ids: scope && scope.length <= ROUTE_PAGE ? scope : undefined,
+        })
+        .then((page) => {
+          if (!current) return;
+          const found = page.data.filter((r) => r.id && (!scope || scope.includes(r.id)));
+          addNames(found);
+          setRouteResults(found.map((r) => r.id!));
+        })
+        .catch(() => current && setRouteResults([]))
+        .finally(() => current && setRouteSearching(false));
+    }, ROUTE_SEARCH_DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [routeQuery, conversion.workspaceId, conversion.routeIds, addNames]);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    filtersPanelRef.current?.querySelector<HTMLElement>('button')?.focus();
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element;
+      if (filtersRef.current?.contains(target) || target.closest?.(DROPDOWN_MENU)) return;
+      setFiltersOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // An open dropdown takes this Escape to close itself.
+      if (document.querySelector(DROPDOWN_MENU)) return;
+      setFiltersOpen(false);
+      filtersToggleRef.current?.focus();
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filtersOpen]);
 
   const routeName = useMemo(() => (id: string) => routeNames[id] ?? id, [routeNames]);
   const stepNames = useMemo(
@@ -508,42 +596,50 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
         {currencies.length > 1 && (
           <label className="cva-field">
             <span>Currency</span>
-            <select className="form-control form-control-sm" value={currency} onChange={(e) => setCurrency(e.target.value)}>
-              {currencies.map((c) => <option key={c}>{c}</option>)}
-            </select>
+            <Dropdown compact value={currency} onChange={setCurrency} options={currencies.map((c) => ({ value: c, label: c }))} />
           </label>
         )}
-        <button
-          type="button"
-          className="btn btn-sm btn-secondary cva-filters-toggle"
-          aria-expanded={filtersOpen}
-          aria-controls="cva-filters"
-          onClick={() => setFiltersOpen((o) => !o)}
-        >
-          <SlidersHorizontal size={14} aria-hidden /> Filters{segmented ? ` (${Object.values(segment).filter(Boolean).length})` : ''}
-        </button>
-        <div id="cva-filters" className="cva-filters" hidden={!filtersOpen}>
-          {FILTERS.map((f) => {
-            const values = Array.from(new Set([...options[f.key], ...(segment[f.key] ? [segment[f.key]!] : [])]));
-            return (
-              <label key={f.key} className="cva-field">
-                <span>{f.label}</span>
-                <select
-                  className="form-control form-control-sm"
-                  value={segment[f.key] ?? ''}
-                  onChange={(e) => setSegment((s) => ({ ...s, [f.key]: e.target.value || undefined }))}
-                >
-                  <option value="">All</option>
-                  {values.map((v) => (
-                    <option key={v} value={v}>{label(f.key, v)}</option>
-                  ))}
-                </select>
-              </label>
-            );
-          })}
-          {segmented && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSegment({})}>Clear</button>
-          )}
+        <div className="cva-filters-anchor" ref={filtersRef}>
+          <button
+            ref={filtersToggleRef}
+            type="button"
+            className="btn btn-sm btn-secondary cva-filters-toggle"
+            aria-expanded={filtersOpen}
+            aria-controls="cva-filters"
+            onClick={() => setFiltersOpen((o) => !o)}
+          >
+            <SlidersHorizontal size={14} aria-hidden /> Filters{segmented ? ` (${Object.values(segment).filter(Boolean).length})` : ''}
+          </button>
+          <div id="cva-filters" ref={filtersPanelRef} className="cva-filters" role="dialog" aria-label="Filters" hidden={!filtersOpen}>
+            {FILTERS.map((f) => {
+              const values = Array.from(new Set([...options[f.key], ...(segment[f.key] ? [segment[f.key]!] : [])]));
+              const remote = f.key === 'routeId';
+              const choices =
+                remote && routeResults
+                  ? routeResults.map((v) => ({ value: v, label: label(f.key, v) }))
+                  : [{ value: '', label: f.all }, ...values.map((v) => ({ value: v, label: label(f.key, v) }))];
+              return (
+                <label key={f.key} className="cva-field">
+                  <span>{f.label}</span>
+                  <Dropdown
+                    compact
+                    block
+                    align="right"
+                    searchable
+                    searchPlaceholder={`Search ${f.all.slice(4)}`}
+                    onSearch={remote ? setRouteQuery : undefined}
+                    searching={remote && routeSearching}
+                    value={segment[f.key] ?? ''}
+                    onChange={(v) => setSegment((s) => ({ ...s, [f.key]: v || undefined }))}
+                    options={choices}
+                  />
+                </label>
+              );
+            })}
+            {segmented && (
+              <button type="button" className="btn btn-sm btn-secondary cva-filters-clear" onClick={() => setSegment({})}>Clear</button>
+            )}
+          </div>
         </div>
       </div>
 

@@ -277,6 +277,7 @@ impl RouteRepository for PgRouteRepository {
               AND ($3::text IS NULL OR p.workspace_id = $3)
               AND ($4::uuid IS NULL OR r.domain_id = $4)
               AND ($5::text IS NULL OR r.link ILIKE $5 OR r.dest ILIKE $5)
+              AND ($6::uuid[] IS NULL OR r.id = ANY($6))
             "#,
         )
         .bind(filters.status.as_deref())
@@ -284,6 +285,7 @@ impl RouteRepository for PgRouteRepository {
         .bind(filters.workspace_id.as_deref())
         .bind(filters.domain_id)
         .bind(filters.search.as_ref().map(|s| format!("%{}%", s)))
+        .bind(filters.ids.as_deref())
         .fetch_one(&self.pool)
         .await
         .map_err(|e| {
@@ -309,8 +311,9 @@ impl RouteRepository for PgRouteRepository {
               AND ($3::text IS NULL OR p.workspace_id = $3)
               AND ($4::uuid IS NULL OR r.domain_id = $4)
               AND ($5::text IS NULL OR r.link ILIKE $5 OR r.dest ILIKE $5)
+              AND ($6::uuid[] IS NULL OR r.id = ANY($6))
             ORDER BY r.created_at DESC
-            LIMIT $6 OFFSET $7
+            LIMIT $7 OFFSET $8
             "#,
         )
         .bind(filters.status.as_deref())
@@ -318,6 +321,7 @@ impl RouteRepository for PgRouteRepository {
         .bind(filters.workspace_id.as_deref())
         .bind(filters.domain_id)
         .bind(filters.search.as_ref().map(|s| format!("%{}%", s)))
+        .bind(filters.ids.as_deref())
         .bind(page_size)
         .bind(offset)
         .fetch_all(&self.pool)

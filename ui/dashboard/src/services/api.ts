@@ -737,7 +737,8 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const apiService = {
   // Routes API
   routes: {
-    list: async (params?: { page?: number; pageSize?: number; search?: string; status?: string; workspaceId?: string }): Promise<PaginatedResponse<RouteDto>> => {
+    /** `ids` limits the list to those routes; the API takes at most 100. */
+    list: async (params?: { page?: number; pageSize?: number; search?: string; status?: string; workspaceId?: string; ids?: string[] }): Promise<PaginatedResponse<RouteDto>> => {
       if (useMockData) {
         await delay(500); // Simulate network delay
         const page = params?.page || 1;
@@ -756,7 +757,8 @@ export const apiService = {
           },
         };
       }
-      const response = await routerApi.get('/routes', { params });
+      const { ids, ...rest } = params ?? {};
+      const response = await routerApi.get('/routes', { params: ids ? { ...rest, ids: ids.join(',') } : rest });
       return response.data;
     },
 

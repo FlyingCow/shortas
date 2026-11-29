@@ -134,6 +134,16 @@ const show = async (c = conversion()) => {
   await screen.findByText('Conversion rate', { selector: '.stats-label' });
 };
 
+// A toolbar or filter field's dropdown trigger, found by the field's label.
+const field = (label: string) =>
+  within(screen.getByText(label, { selector: '.cva-field > span' }).closest('label') as HTMLElement).getByRole('button');
+const menu = () => document.querySelector('.app-select-menu') as HTMLElement;
+const pick = (label: string, option: string) => {
+  fireEvent.click(field(label));
+  fireEvent.click(within(menu()).getByText(option));
+};
+const panel = () => document.getElementById('cva-filters') as HTMLElement;
+
 const tile = (label: string) => screen.getByText(label, { selector: '.stats-label' }).closest('.stats-card') as HTMLElement;
 
 describe('key figures', () => {
@@ -167,7 +177,8 @@ describe('key figures', () => {
 
   test('revenue is shown per currency, never added', async () => {
     await show();
-    fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'USD' } });
+    expect(field('Currency')).toHaveTextContent('EUR');
+    pick('Currency', 'USD');
     expect(within(tile('Net revenue (USD)')).getByText('$100.00')).toBeInTheDocument();
     expect(screen.queryByText('€3,011.00')).not.toBeInTheDocument();
   });
@@ -176,22 +187,106 @@ describe('key figures', () => {
     await show();
     respond({ summary: summary({ current: figures({ unattributed: null }) }) });
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'DE' } });
+    expect(field('Country')).toHaveTextContent('All countries');
+    fireEvent.click(field('Country'));
+    fireEvent.mouseDown(within(menu()).getByText('Germany'));
+    fireEvent.click(within(menu()).getByText('Germany'));
     await waitFor(() => expect(stats.mock.calls.filter((c) => c[3].country === 'DE')).toHaveLength(9));
     await waitFor(() => expect(screen.queryByText(/unattributed/)).not.toBeInTheDocument());
+    // Picking a value keeps the panel open, so several filters can be set.
+    expect(panel()).toBeVisible();
+    expect(field('Country')).toHaveTextContent('Germany');
     expect(screen.getByRole('button', { name: /Filters \(1\)/ })).toBeInTheDocument();
+  });
+
+  test('the filters panel closes on an outside click or Escape and keeps the filters', async () => {
+    await show();
+    const toggle = screen.getByRole('button', { name: 'Filters' });
+    fireEvent.click(toggle);
+    pick('Device', 'iPhone');
+    await waitFor(() => expect(stats.mock.calls.some((c) => c[3].device === 'iPhone')).toBe(true));
+    fireEvent.mouseDown(document.body);
+    expect(panel()).not.toBeVisible();
+    expect(screen.getByRole('button', { name: /Filters \(1\)/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    expect(panel()).toBeVisible();
+    // The first Escape closes an open dropdown, the next one the panel.
+    fireEvent.click(field('Browser'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(menu()).toBeNull();
+    expect(panel()).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(panel()).not.toBeVisible();
+    expect(screen.getByRole('button', { name: /Filters/ })).toHaveFocus();
+  });
+
+  test('the route filter searches the workspace on the server', async () => {
+    await show();
+    routesList.mockResolvedValue({ data: [{ id: 'r9', link: 'go.example/far' }], pagination: {} });
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(field('Route'));
+    const search = within(menu()).getByRole('searchbox', { name: 'Search routes' });
+    fireEvent.change(search, { target: { value: 'far' } });
+    expect(await within(menu()).findByText('go.example/far')).toBeInTheDocument();
+    expect(within(menu()).queryByText('go.example/a')).toBeNull();
+    expect(routesList).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId: 'w1', search: 'far' }));
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await waitFor(() => expect(stats.mock.calls.some((c) => c[3].routeId === 'r9')).toBe(true));
+    expect(panel()).toBeVisible();
+    expect(field('Route')).toHaveTextContent('go.example/far');
+  });
+
+  test('a route search is limited to the conversion\'s routes', async () => {
+    await show(conversion({ routeIds: ['r1', 'r2'] }));
+    routesList.mockResolvedValue({ data: [{ id: 'r1', link: 'go.example/a' }, { id: 'r7', link: 'go.example/other' }], pagination: {} });
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(field('Route'));
+    fireEvent.change(within(menu()).getByRole('searchbox'), { target: { value: 'go' } });
+    await waitFor(() =>
+      expect(routesList).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'go', ids: ['r1', 'r2'] }))
+    );
+    // Default choices (with "All routes") are replaced by the search results.
+    await waitFor(() => expect(within(menu()).queryByText('All routes')).toBeNull());
+    expect(within(menu()).getByText('go.example/a')).toBeInTheDocument();
+    expect(within(menu()).queryByText('go.example/other')).toBeNull();
+  });
+
+  test('route names are looked up by ID, however many routes the workspace has', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => row(`id${i}`, 1, '1'));
+    routesList.mockImplementation(async ({ ids }: { ids: string[] }) => ({
+      data: ids.map((id) => ({ id, link: `go.example/${id}` })),
+      pagination: {},
+    }));
+    respond({ routes: many });
+    await show();
+    await screen.findByText('go.example/id149');
+    const batches = routesList.mock.calls.map((c) => c[0].ids);
+    expect(batches.map((b: string[]) => b.length)).toEqual([100, 50]);
+  });
+
+  test('Clear removes every filter', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    pick('Country', 'Germany');
+    pick('Device', 'iPhone');
+    expect(await screen.findByRole('button', { name: /Filters \(2\)/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+    expect(field('Country')).toHaveTextContent('All countries');
   });
 
   test('filters are hidden until the Filters button opens them', async () => {
     await show();
     const toggle = screen.getByRole('button', { name: 'Filters' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByLabelText('Country')).not.toBeVisible();
+    expect(panel()).not.toBeVisible();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('Country')).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Filters' })).toBeVisible();
     fireEvent.click(toggle);
-    expect(screen.getByLabelText('Country')).not.toBeVisible();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(panel()).not.toBeVisible();
   });
 
   test('drafts explain that analytics start on activation', async () => {

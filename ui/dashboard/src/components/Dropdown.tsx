@@ -26,6 +26,14 @@ interface DropdownProps {
   className?: string;
   style?: React.CSSProperties;
   emptyMessage?: string;
+  /** Show a search box at the top of the menu that narrows the options by label. */
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  /** Search on the server instead: called with the typed text (and with ''
+   * when the menu closes); the caller then passes the matching options. */
+  onSearch?: (query: string) => void;
+  /** A server search is in flight. */
+  searching?: boolean;
 }
 
 const MENU_MAX_HEIGHT = 320;
@@ -64,13 +72,47 @@ const Dropdown: React.FC<DropdownProps> = ({
   className,
   style,
   emptyMessage = 'No options',
+  searchable,
+  searchPlaceholder = 'Search…',
+  onSearch,
+  searching,
 }) => {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const current = options.find((o) => o.value === value);
+  // With a server search the options are the results, which need not include
+  // the selected value: keep showing the label it had when last seen.
+  const seenLabel = useRef<DropdownOption | undefined>(undefined);
+  const found = options.find((o) => o.value === value);
+  if (found) seenLabel.current = found;
+  const current = found ?? (seenLabel.current?.value === value ? seenLabel.current : undefined);
+  const needle = query.trim().toLowerCase();
+  const shown = searchable && needle && !onSearch ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
+  const onSearchRef = useRef(onSearch);
+  onSearchRef.current = onSearch;
+
+  const queryRef = useRef('');
+  const search = (q: string) => {
+    queryRef.current = q;
+    setQuery(q);
+    onSearchRef.current?.(q);
+  };
+
+  // Each opening starts with an empty search.
+  useEffect(() => {
+    if (open || !queryRef.current) return;
+    queryRef.current = '';
+    setQuery('');
+    onSearchRef.current?.('');
+  }, [open]);
+
+  const choose = (v: string) => {
+    onChange(v);
+    setOpen(false);
+  };
 
   const updatePosition = useCallback(() => {
     const btn = triggerRef.current;
@@ -98,6 +140,22 @@ const Dropdown: React.FC<DropdownProps> = ({
   useLayoutEffect(() => {
     if (open) updatePosition();
   }, [open, updatePosition]);
+
+  // Keep the menu inside the viewport: a right-aligned menu wider than the
+  // space to the trigger's left (e.g. on a phone) would run off the screen.
+  useLayoutEffect(() => {
+    const menuEl = menuRef.current;
+    if (!menuPos || !menuEl) return;
+    const box = menuEl.getBoundingClientRect();
+    const margin = MENU_GAP;
+    if (box.left < margin) {
+      menuEl.style.left = `${margin}px`;
+      menuEl.style.right = 'auto';
+    } else if (box.right > window.innerWidth - margin) {
+      menuEl.style.right = `${margin}px`;
+      menuEl.style.left = 'auto';
+    }
+  });
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -154,21 +212,37 @@ const Dropdown: React.FC<DropdownProps> = ({
         minWidth: menuPos.minWidth,
       }}
     >
-      {options.length === 0 ? (
-        <div className="app-select-empty">{emptyMessage}</div>
+      {searchable && (
+        <div className="app-select-search">
+          <input
+            type="search"
+            className="form-control form-control-sm"
+            placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder}
+            value={query}
+            autoFocus
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && shown.length) {
+                e.preventDefault();
+                choose(shown[0].value);
+              }
+            }}
+          />
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <div className="app-select-empty">{searching ? 'Searching…' : needle ? 'No matches' : emptyMessage}</div>
       ) : (
-        options.map((opt, i) => {
-          const showGroupHeader = opt.group && opt.group !== options[i - 1]?.group;
+        shown.map((opt, i) => {
+          const showGroupHeader = opt.group && opt.group !== shown[i - 1]?.group;
           return (
             <React.Fragment key={opt.value}>
               {showGroupHeader && <div className="app-select-group-header">{opt.group}</div>}
               <button
                 type="button"
                 className={`app-select-item ${opt.value === value ? 'app-select-item-active' : ''}`}
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
+                onClick={() => choose(opt.value)}
               >
                 <span>{opt.label}</span>
                 {opt.value === value && <Check size={14} />}
