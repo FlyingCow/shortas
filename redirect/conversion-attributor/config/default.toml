@@ -1,0 +1,15 @@
+[stream]
+topic = "conversion-stream-main"
+host = "sc:9003"
+consumer = "conversions"
+
+[clickhouse]
+url = "http://localhost:8123"
+database = "shortas"
+user = "default"
+password = "clickhouse"
+clicks_table = "click_stream"
+
+[intervals]
+reconcile_millis = 5000
+late_recheck_millis = 60000

@@ -250,6 +250,29 @@ services:
     networks:
       - shortas-net
 
+  # Attributes conversion events to clicks. Separate from click-aggregator so
+  # either can crash, restart or be deployed without the other.
+  conversion-attributor:
+    build:
+      context: ..
+      dockerfile: redirect/conversion-attributor/Dockerfile
+    container_name: shortas-conversion-attributor
+    restart: unless-stopped
+    ports:
+      - "9095:9095"
+    environment:
+      - RUST_LOG=warn
+      - LOKI_URL=http://shortas-loki:3100
+      - APP_RUN_MODE=production
+      - METRICS_PORT=9095
+    depends_on:
+      clickhouse-migrations:
+        condition: service_completed_successfully
+      topic-setup:
+        condition: service_completed_successfully
+    networks:
+      - shortas-net
+
   clickhouse-migrations:
     image: alpine:latest
     container_name: shortas-clickhouse-migrations

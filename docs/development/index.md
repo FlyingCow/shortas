@@ -22,6 +22,7 @@ redirect/               Rust workspace: the click path
   click-tracker/          click enrichment
   click-aggregator/       ClickHouse writer
   click-aggregator-api/   analytics query API
+  conversion-attributor/  conversion events and their attribution
   shortas-common/         types shared with the API
   monitoring/             Prometheus, Grafana, Loki
 ui/dashboard/           React admin app

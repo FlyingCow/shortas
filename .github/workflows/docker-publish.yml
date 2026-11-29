@@ -37,6 +37,9 @@ jobs:
           - service: click-aggregator-api
             dockerfile: redirect/click-aggregator-api/Dockerfile
             context: .
+          - service: conversion-attributor
+            dockerfile: redirect/conversion-attributor/Dockerfile
+            context: .
           - service: domain-verifier
             dockerfile: workers/domain-verifier/Dockerfile
             context: .

@@ -9,6 +9,7 @@ The Rust workspace for the click path. Background workers live in [`workers/`](.
 | `click-tracker` | Enriches click events (geo, user agent, session) |
 | `click-aggregator` | Writes enriched events to ClickHouse |
 | `click-aggregator-api` | Internal analytics query API (ClickHouse) |
+| `conversion-attributor` | Stores conversion events and attributes them to clicks (ClickHouse); runs apart from `click-aggregator` |
 | `shortas-common` | Types shared with `api` (a member of the root workspace) |
 
 `infra/pages/` is the nginx container for branded not-found and blocked pages. `monitoring/` holds the Prometheus, Grafana and Loki stack.

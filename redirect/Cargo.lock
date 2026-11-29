@@ -2015,6 +2015,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "conversion-attributor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "clickhouse",
+ "config",
+ "dotenv",
+ "fluvio",
+ "futures",
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
+ "lazy_static",
+ "prometheus",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-loki",
+ "tracing-subscriber",
+ "ulid",
+ "url",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

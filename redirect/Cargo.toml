@@ -6,6 +6,7 @@ members = [
     "click-aggregator-api",
     "click-router-api",
     "click-tracker",
+    "conversion-attributor",
 ]
 
 [workspace.package]

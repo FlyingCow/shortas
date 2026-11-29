@@ -30,3 +30,11 @@ scrape_configs:
           - 'app-node-1:9090'
     metrics_path: /metrics
     scrape_interval: 5s
+
+  # conversion-attributor is a singleton too, next to click-aggregator.
+  - job_name: 'conversion-attributor'
+    static_configs:
+      - targets:
+          - 'app-node-1:9095'
+    metrics_path: /metrics
+    scrape_interval: 5s

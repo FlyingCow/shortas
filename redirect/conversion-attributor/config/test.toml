@@ -1,0 +1,3 @@
+[stream]
+topic = "conversion-stream-local"
+host = "localhost:9103"
