@@ -114,4 +114,55 @@ describe('Dropdown', () => {
     fireEvent.scroll(window);
     expect(screen.queryByText('Germany')).not.toBeInTheDocument();
   });
+
+  it('narrows a searchable menu by label and picks the first match on Enter', () => {
+    const onChange = jest.fn();
+    render(<Dropdown value="us" options={options} onChange={onChange} searchable searchPlaceholder="Search countries" />);
+    fireEvent.click(screen.getByRole('button'));
+    const search = screen.getByRole('searchbox', { name: 'Search countries' });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'fra' } });
+    const items = Array.from(document.querySelectorAll('.app-select-item')).map((b) => b.textContent);
+    expect(items).toEqual(['France']);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('fr');
+  });
+
+  it('says when a search matches nothing, and starts empty on reopening', () => {
+    render(<Dropdown value="us" options={options} onChange={jest.fn()} searchable />);
+    const trigger = screen.getByRole('button');
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+    expect(screen.getByText('No matches')).toBeInTheDocument();
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('has no search box unless asked', () => {
+    render(<Dropdown value="us" options={options} onChange={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it('hands the search to the caller when it searches on the server', () => {
+    const onSearch = jest.fn();
+    const { rerender } = render(<Dropdown value="" options={options} onChange={jest.fn()} searchable onSearch={onSearch} searching />);
+    const trigger = screen.getAllByRole('button')[0];
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+    expect(onSearch).toHaveBeenLastCalledWith('zzz');
+    // Options are the caller's, not narrowed here.
+    expect(document.querySelectorAll('.app-select-item')).toHaveLength(4);
+    rerender(<Dropdown value="" options={[]} onChange={jest.fn()} searchable onSearch={onSearch} searching />);
+    expect(screen.getByText('Searching…')).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(onSearch).toHaveBeenLastCalledWith('');
+  });
+
+  it('keeps the selected label while server results leave it out', () => {
+    const { rerender } = render(<Dropdown value="fr" options={options} onChange={jest.fn()} searchable onSearch={jest.fn()} />);
+    rerender(<Dropdown value="fr" options={[options[0]]} onChange={jest.fn()} searchable onSearch={jest.fn()} />);
+    expect(screen.getAllByRole('button')[0]).toHaveTextContent('France');
+  });
 });

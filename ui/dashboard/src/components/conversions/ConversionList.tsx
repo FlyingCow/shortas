@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, Code2, ListChecks, Plus, Target } from 'lucide-react';
+import { Code2, Plus, Target } from 'lucide-react';
 import { apiService, ConversionDto } from '../../services/api';
 import LoadingSpinner from '../LoadingSpinner';
 import LifecycleActions from './LifecycleActions';
@@ -8,13 +8,6 @@ import StatusBadge from './StatusBadge';
 import { ConversionPageProps } from './Conversions';
 
 export const ACTIVATING_POLL_MS = 4000;
-
-// Open a conversion straight on one of its views; every role may look.
-const VIEWS = [
-  { tab: 'analytics', label: 'Stats', icon: BarChart3 },
-  { tab: 'install', label: 'Install', icon: Code2 },
-  { tab: 'events', label: 'Events', icon: ListChecks },
-] as const;
 
 const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage }) => {
   const [conversions, setConversions] = useState<ConversionDto[] | null>(null);
@@ -96,15 +89,11 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
                     <td className="cv-col-extra">{c.windowDays} days</td>
                     <td className="cv-actions-cell">
                       <div className="cv-actions">
-                        {VIEWS.map(({ tab, label, icon: Icon }) => (
-                          <Link key={tab} className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/${tab}`}>
-                            <Icon size={14} aria-hidden />
-                            {label}
-                          </Link>
-                        ))}
-                        {canManage && c.status !== 'Archived' && (
-                          <Link className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/edit`}>Edit</Link>
-                        )}
+                        {/* The name opens the conversion; Edit lives on its page. */}
+                        <Link className="btn btn-sm btn-secondary" to={`/conversions/${c.id}/install`}>
+                          <Code2 size={14} aria-hidden />
+                          Install
+                        </Link>
                         {canManage && <LifecycleActions conversion={c} onChange={replace} />}
                       </div>
                     </td>

@@ -1229,6 +1229,21 @@ body {
   padding: 2px;
 }
 
+.app-select-search {
+  /* Stays in view while the options scroll under it. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.375rem;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.app-select-search input {
+  width: 100%;
+  min-width: 12rem;
+}
+
 .app-select-item {
   width: 100%;
   display: flex;

@@ -44,6 +44,25 @@ pub fn routes_controller() -> Router {
         )
 }
 
+/// Most route IDs one list request may name.
+const MAX_ROUTE_IDS: usize = 100;
+
+/// Parses the comma-separated `ids` filter of the route list.
+fn parse_route_ids(raw: Option<&str>) -> Result<Option<Vec<Uuid>>, ApiError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let ids = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Uuid::parse_str)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ApiError::validation("ids must be comma-separated route IDs"))?;
+    if ids.len() > MAX_ROUTE_IDS {
+        return Err(ApiError::validation(format!("At most {MAX_ROUTE_IDS} ids")));
+    }
+    Ok(Some(ids))
+}
+
 /// List routes with pagination and filters.
 #[endpoint(
     operation_id = "list_routes",
@@ -55,7 +74,8 @@ pub fn routes_controller() -> Router {
         ("pageSize" = Option<i32>, Query, description = "Page size (default: 20, max: 100)"),
         ("search" = Option<String>, Query, description = "Search query"),
         ("status" = Option<String>, Query, description = "Filter by status"),
-        ("workspaceId" = Option<String>, Query, description = "Filter by workspace ID")
+        ("workspaceId" = Option<String>, Query, description = "Filter by workspace ID"),
+        ("ids" = Option<String>, Query, description = "Only these routes: comma-separated route IDs, at most 100")
     ),
     responses(
         (status_code = 200, description = "Routes list", body = PaginatedRoutesDto)
@@ -83,11 +103,19 @@ pub async fn list_routes(req: &mut Request, depot: &mut Depot, res: &mut Respons
     let search: Option<String> = req.query("search");
     let status: Option<String> = req.query("status");
     let workspace_id: Option<String> = req.query("workspaceId");
+    let ids = match parse_route_ids(req.query::<String>("ids").as_deref()) {
+        Ok(ids) => ids,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
 
     let filters = RouteFilters {
         search,
         status,
         workspace_id,
+        ids,
         // owner_id intentionally left unset here - RouteService::list defaults
         // it to the caller only when there's no workspace context, so that a
         // workspace-scoped query can show routes owned by other members.
@@ -1043,5 +1071,30 @@ pub async fn get_qr_logo_upload_url(req: &mut Request, depot: &mut Depot, res: &
             },
         ),
         Err(e) => render_error(res, ApiError::internal(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod parse_route_ids_tests {
+    use super::*;
+
+    #[test]
+    fn absent_means_no_filter() {
+        assert_eq!(parse_route_ids(None).unwrap(), None);
+    }
+
+    #[test]
+    fn parses_comma_separated_ids() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let ids = parse_route_ids(Some(&format!("{a}, {b},"))).unwrap().unwrap();
+        assert_eq!(ids, vec![a, b]);
+    }
+
+    #[test]
+    fn rejects_bad_ids_and_too_many() {
+        assert!(parse_route_ids(Some("not-a-uuid")).is_err());
+        let many = (0..=MAX_ROUTE_IDS).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>().join(",");
+        assert!(parse_route_ids(Some(&many)).is_err());
     }
 }

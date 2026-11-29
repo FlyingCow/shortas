@@ -13,6 +13,8 @@ pub struct RouteFilters {
     pub workspace_id: Option<String>,
     pub domain_id: Option<Uuid>,
     pub search: Option<String>,
+    /// Only these routes.
+    pub ids: Option<Vec<Uuid>>,
 }
 
 /// Paginated result.

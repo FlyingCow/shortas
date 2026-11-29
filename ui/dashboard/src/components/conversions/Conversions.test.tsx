@@ -176,23 +176,30 @@ describe('list', () => {
       .filter((l) => l.textContent !== name)
       .map((l) => [l.textContent, l.getAttribute('href')]);
 
-  it('opens each conversion on Stats, Install or Events', async () => {
+  it('offers Install and the lifecycle actions in each row, and opens a conversion from its name', async () => {
     api.list.mockResolvedValue([
       conversion({ id: 'a', name: 'A', status: 'Active' }),
       conversion({ id: 'd', name: 'D', status: 'Archived' }),
     ]);
     open('/conversions');
     await screen.findByText('A');
-    expect(links('A')).toEqual([
-      ['Stats', '/conversions/a/analytics'],
-      ['Install', '/conversions/a/install'],
-      ['Events', '/conversions/a/events'],
-      ['Edit', '/conversions/a/edit'],
-    ]);
-    expect(links('D').map(([label]) => label)).toEqual(['Stats', 'Install', 'Events']);
-    fireEvent.click(screen.getAllByRole('link', { name: 'Events' })[0]);
-    await waitFor(() => expect(path()).toBe('/conversions/a/events'));
-    expect(await screen.findByRole('tab', { name: 'Events' })).toHaveAttribute('aria-selected', 'true');
+    expect(links('A')).toEqual([['Install', '/conversions/a/install']]);
+    expect(links('D')).toEqual([['Install', '/conversions/d/install']]);
+    const rowA = screen.getByText('A').closest('tr')!;
+    expect(within(rowA).getAllByRole('button').map((b) => b.textContent)).toEqual(['Pause', 'Archive']);
+    for (const gone of ['Stats', 'Events', 'Edit']) expect(screen.queryByText(gone)).toBeNull();
+    api.get.mockResolvedValue(conversion({ id: 'a', name: 'A', status: 'Active' }));
+    fireEvent.click(screen.getByRole('link', { name: 'A' }));
+    expect(await screen.findByRole('tab', { name: 'Analytics' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/conversions/a/edit');
+  });
+
+  it('opens a draft from its name on Install', async () => {
+    api.list.mockResolvedValue([conversion({ id: 'a', name: 'A', status: 'Draft' })]);
+    api.get.mockResolvedValue(conversion({ id: 'a', name: 'A', status: 'Draft' }));
+    open('/conversions');
+    fireEvent.click(await screen.findByRole('link', { name: 'A' }));
+    expect(await screen.findByRole('tab', { name: 'Install' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('lets Members look but not change', async () => {
@@ -202,7 +209,7 @@ describe('list', () => {
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByText('New Conversion')).toBeNull();
     expect(screen.queryByText('Edit')).toBeNull();
-    expect(links('Purchase').map(([label]) => label)).toEqual(['Stats', 'Install', 'Events']);
+    expect(links('Purchase').map(([label]) => label)).toEqual(['Install']);
   });
 
   it.each(['/conversions/new', '/conversions/c1/edit'])('sends Members away from %s', async (url) => {

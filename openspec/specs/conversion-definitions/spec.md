@@ -102,15 +102,23 @@ The dashboard SHALL show a script tag, step calls, a server request example and 
 - **THEN** it appears in the event log marked as a test and is excluded from totals
 
 ### Requirement: Conversion navigation
-The conversion list SHALL let every workspace member open each conversion's analytics, install view and event log directly, and each of these views SHALL have its own URL.
+The conversion list SHALL let every workspace member open each conversion and reach its install view directly, and each of the conversion's views (analytics, install and event log) SHALL have its own URL.
 
 #### Scenario: Row buttons
-- **WHEN** a member views the conversion list
-- **THEN** each row offers Stats, Install and Events, each opening that conversion on that view
+- **WHEN** an Owner or Admin views the conversion list
+- **THEN** each row offers Install and the lifecycle actions allowed by its status, and no Stats, Events or Edit buttons
 
 #### Scenario: Member role
 - **WHEN** a user with the Member role views the conversion list
-- **THEN** each row offers Stats, Install and Events, but not Edit or the lifecycle actions
+- **THEN** each row offers Install only, and not the lifecycle actions
+
+#### Scenario: Open from the name
+- **WHEN** a member clicks a conversion's name, which is shown as a link
+- **THEN** the conversion opens on its default view
+
+#### Scenario: Edit from the conversion
+- **WHEN** an Owner or Admin opens a conversion that is not archived
+- **THEN** its page offers Edit
 
 #### Scenario: Link to a view
 - **WHEN** a user opens `/conversions/{id}/events`
