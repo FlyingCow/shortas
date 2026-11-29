@@ -12,7 +12,8 @@ A four-node layout with a redundant app tier, about €220–250 a month. It is 
    |                                    verifiers, route-icon-worker,
    |                                    dashboard, landing, pages, Caddy
    |                                    + node 1 only: click-tracker,
-   |                                      click-aggregator, cert-bot
+   |                                      click-aggregator, cert-bot,
+   |                                      conversion-attributor
    |
    |-- DNS --> platform-node: Keycloak, Prometheus, Grafana, Loki, Caddy
    |
@@ -22,7 +23,7 @@ A four-node layout with a redundant app tier, about €220–250 a month. It is 
  Hetzner Object Storage: route images, notification templates, Loki chunks
 ```
 
-**Singletons.** Click Tracker and Click Aggregator use named Fluvio consumers on single-partition topics, and two copies would double-process or lose offsets. Two copies of Cert Bot would race on issuance and burn through ACME rate limits. Everything else is stateless or a RabbitMQ competing consumer, so it is safe to run on both app nodes.
+**Singletons.** Click Tracker, Click Aggregator and Conversion Attributor use named Fluvio consumers on single-partition topics, and two copies would double-process or lose offsets. Two copies of Cert Bot would race on issuance and burn through ACME rate limits. Everything else is stateless or a RabbitMQ competing consumer, so it is safe to run on both app nodes.
 
 ## One-time setup in the Hetzner console
 
@@ -59,6 +60,25 @@ cp .env.<role>.example .env              # data | platform | app
 ```
 
 Deploy in this order: the data node, then the platform node, then both app nodes. To upgrade, run `git pull`, bump `IMAGE_TAG` if you pin it, and re-run `./deploy.sh app` on one app node at a time. The load balancer drains the node being updated.
+
+To deploy or roll back one service alone, name it after the flags. Only that service is pulled and recreated:
+
+```bash
+./deploy.sh app --singleton conversion-attributor   # app-node-1
+```
+
+`CONVERSION_ATTRIBUTOR_TAG` in `.env` pins Conversion Attributor's image without changing `IMAGE_TAG`.
+
+### Conversion Attributor
+
+Conversion Attributor matches conversion events to clicks. It runs apart from Click Aggregator, so either can crash, restart or be deployed without stopping the other. Its metrics are on `app-node-1:9095`. It exits when any of its parts stops, and Docker restarts it.
+
+When moving to the version where Click Aggregator no longer attributes conversions, bump `IMAGE_TAG` and keep this order on app-node-1. Naming a service recreates only that one, so the other keeps running its current image:
+
+1. `./deploy.sh app --singleton conversion-attributor`, then check in Prometheus that `conversion_records_total` from `conversion-attributor` is rising. Both services attribute for a while, which is harmless: storing an event again changes nothing.
+2. `./deploy.sh app --singleton click-aggregator`, then check that click totals keep rising.
+
+To roll back after step 2, set `IMAGE_TAG` back, run `./deploy.sh app --singleton click-aggregator`, then `docker stop shortas-conversion-attributor`.
 
 ## Before going live
 

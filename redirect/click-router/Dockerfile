@@ -31,6 +31,7 @@ COPY redirect/click-router-api/ ./redirect/click-router-api/
 COPY redirect/click-tracker/ ./redirect/click-tracker/
 COPY redirect/click-aggregator/ ./redirect/click-aggregator/
 COPY redirect/click-aggregator-api/ ./redirect/click-aggregator-api/
+COPY redirect/conversion-attributor/ ./redirect/conversion-attributor/
 COPY redirect/shortas-common/ ./redirect/shortas-common/
 COPY redirect/data/ ./redirect/data/
 

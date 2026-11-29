@@ -88,7 +88,7 @@ pub fn may_name_a_click(record: &ConversionRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversions::record::tests::record;
+    use crate::record::tests::record;
 
     fn click(record: &ConversionRecord) -> Click {
         Click {

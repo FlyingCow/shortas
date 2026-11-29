@@ -1,0 +1,6 @@
+[stream]
+topic = "conversion-stream-local"
+host = "localhost:9103"
+
+[clickhouse]
+url = "http://clickhouse:8123"

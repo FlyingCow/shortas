@@ -48,6 +48,8 @@ Every backend service is Rust (Salvo / Tokio). The two frontends are React.
 
 **Click Aggregator** batch-inserts the enriched events into ClickHouse.
 
+**Conversion Attributor** consumes the conversion events Click Router publishes to `conversion-stream-main` and stores them in ClickHouse. It attributes each event to the click it names by reading the clicks Click Aggregator stored, and keeps trying for events that arrive before their click. It runs as its own process, so it can crash, restart or be deployed without affecting click aggregation.
+
 When a route changes, Click Router API publishes a cache-invalidation message on RabbitMQ, and every Click Router instance drops its cached copy.
 
 ## Management path
@@ -110,7 +112,7 @@ Templates live in the repo under `workers/notification-templates/` and are synce
 
 ## Observability
 
-The `redirect/` services ship warning and error logs to Loki. Click Router and Click Aggregator also expose Prometheus metrics. Grafana sits on top with provisioned dashboards. See `redirect/monitoring/` for the local setup.
+The `redirect/` services ship warning and error logs to Loki. Click Router, Click Aggregator and Conversion Attributor also expose Prometheus metrics. Grafana sits on top with provisioned dashboards. See `redirect/monitoring/` for the local setup.
 
 ## Tech stack
 

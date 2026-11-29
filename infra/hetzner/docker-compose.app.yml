@@ -358,6 +358,26 @@ services:
     networks:
       - shortas-net
 
+  # Separate from click-aggregator so either can crash, restart or be deployed
+  # without the other. A singleton: it consumes the conversion stream with
+  # manual offsets under one consumer name. Pin it on its own with
+  # CONVERSION_ATTRIBUTOR_TAG; it follows IMAGE_TAG otherwise.
+  conversion-attributor:
+    image: ${IMAGE_REGISTRY}/conversion-attributor:${CONVERSION_ATTRIBUTOR_TAG:-${IMAGE_TAG}}
+    container_name: shortas-conversion-attributor
+    restart: unless-stopped
+    profiles: ["singleton"]
+    <<: *peer-hosts
+    environment:
+      <<: *rust-logging
+      METRICS_PORT: 9095
+      APP__CLICKHOUSE__PASSWORD: ${CLICKHOUSE_PASSWORD}
+      APP__CLICKHOUSE__URL: http://clickhouse:8123
+    ports:
+      - "9095:9095"
+    networks:
+      - shortas-net
+
   cert-bot:
     image: ${IMAGE_REGISTRY}/cert-bot:${IMAGE_TAG}
     container_name: shortas-cert-bot

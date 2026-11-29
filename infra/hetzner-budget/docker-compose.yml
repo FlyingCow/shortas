@@ -509,6 +509,25 @@ services:
     networks:
       - shortas-net
 
+  # Attributes conversion events to clicks, apart from click-aggregator so
+  # either can crash, restart or be deployed without the other. Pin it on its
+  # own with CONVERSION_ATTRIBUTOR_TAG; it follows IMAGE_TAG otherwise.
+  conversion-attributor:
+    image: ${IMAGE_REGISTRY}/conversion-attributor:${CONVERSION_ATTRIBUTOR_TAG:-${IMAGE_TAG}}
+    container_name: shortas-conversion-attributor
+    restart: unless-stopped
+    environment:
+      <<: *rust-logging
+      METRICS_PORT: 9095
+      APP__CLICKHOUSE__PASSWORD: ${CLICKHOUSE_PASSWORD}
+    depends_on:
+      clickhouse-migrations:
+        condition: service_completed_successfully
+      topic-setup:
+        condition: service_completed_successfully
+    networks:
+      - shortas-net
+
   click-aggregator-api:
     image: ${IMAGE_REGISTRY}/click-aggregator-api:${IMAGE_TAG}
     container_name: shortas-click-aggregator-api

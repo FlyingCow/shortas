@@ -1,6 +1,6 @@
 //! Needs ClickHouse with the migrations applied:
 //! `CONVERSIONS_CLICKHOUSE_URL`, `_USER`, `_PASSWORD` and `_DATABASE`.
-//! Run with `cargo test -p click-aggregator -- --ignored`.
+//! Run with `cargo test -p conversion-attributor -- --ignored`.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -15,7 +15,7 @@ use super::{
     store::{state, ConversionStore, Pending},
     RECORDS,
 };
-use crate::adapters::clickhouse::settings::ClickStreamStoreConfig;
+use crate::settings::Clickhouse;
 
 struct Db {
     store: ConversionStore,
@@ -28,13 +28,10 @@ struct Db {
 impl Db {
     fn new() -> Self {
         let var = |name: &str| std::env::var(format!("CONVERSIONS_CLICKHOUSE_{name}")).unwrap();
-        let config = ClickStreamStoreConfig {
+        let config = Clickhouse {
             url: var("URL"),
-            max_rows: 1,
-            period_millis: 1,
-            period_bias: 0.0,
             database: var("DATABASE"),
-            table: "click_stream".into(),
+            clicks_table: "click_stream".into(),
             user: Some(var("USER")),
             password: Some(var("PASSWORD")),
         };

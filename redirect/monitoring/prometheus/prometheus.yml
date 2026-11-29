@@ -28,3 +28,10 @@ scrape_configs:
       - targets: ['shortas-click-aggregator:9090']
     metrics_path: /metrics
     scrape_interval: 5s
+
+  # The conversion-attributor exposes metrics on port 9095
+  - job_name: 'conversion-attributor'
+    static_configs:
+      - targets: ['shortas-conversion-attributor:9095']
+    metrics_path: /metrics
+    scrape_interval: 5s

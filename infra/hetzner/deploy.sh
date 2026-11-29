@@ -1,16 +1,24 @@
 #!/bin/bash
 # Run ON a Hetzner node (data|platform|app) from inside a checkout of this
 # repo, after creating infra/hetzner/.env from the matching .env.<role>.example.
-# Usage: infra/hetzner/deploy.sh <data|platform|app> [--singleton]
+# Usage: infra/hetzner/deploy.sh <data|platform|app> [--singleton] [service...]
+# With service names, only those are pulled and recreated, e.g.
+#   ./deploy.sh app --singleton conversion-attributor
 set -euo pipefail
 
+USAGE="Usage: $0 <data|platform|app> [--singleton] [service...]"
 ROLE="${1:-}"
-SINGLETON_FLAG=""
-[[ "${2:-}" == "--singleton" ]] && SINGLETON_FLAG="--profile singleton"
+shift || true
+SINGLETON_FLAG=()
+if [[ "${1:-}" == "--singleton" ]]; then
+  SINGLETON_FLAG=(--profile singleton)
+  shift
+fi
+SERVICES=("$@")
 
 case "$ROLE" in
   data|platform|app) ;;
-  *) echo "Usage: $0 <data|platform|app> [--singleton]"; exit 1 ;;
+  *) echo "$USAGE"; exit 1 ;;
 esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,11 +37,11 @@ if [[ "$ROLE" == "app" ]]; then
   if [[ "$ALLOWED_IPV4" == *203.0.113.* ]]; then
     echo "WARNING: DOMAIN_ALLOWED_IPV4 ($ALLOWED_IPV4) still contains the documentation placeholder range 203.0.113.0/24"
   fi
-  docker compose -f "$COMPOSE_FILE" --env-file .env pull
-  docker compose -f "$COMPOSE_FILE" --env-file .env $SINGLETON_FLAG up -d
+  docker compose -f "$COMPOSE_FILE" --env-file .env "${SINGLETON_FLAG[@]}" pull "${SERVICES[@]}"
+  docker compose -f "$COMPOSE_FILE" --env-file .env "${SINGLETON_FLAG[@]}" up -d "${SERVICES[@]}"
 else
-  docker compose -f "$COMPOSE_FILE" --env-file .env pull --ignore-pull-failures
-  docker compose -f "$COMPOSE_FILE" --env-file .env up -d
+  docker compose -f "$COMPOSE_FILE" --env-file .env pull --ignore-pull-failures "${SERVICES[@]}"
+  docker compose -f "$COMPOSE_FILE" --env-file .env up -d "${SERVICES[@]}"
 fi
 
-docker compose -f "$COMPOSE_FILE" --env-file .env ps
+docker compose -f "$COMPOSE_FILE" --env-file .env "${SINGLETON_FLAG[@]}" ps

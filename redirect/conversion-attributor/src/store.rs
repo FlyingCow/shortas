@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use clickhouse::{Client, Compression, Row};
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::clickhouse::settings::ClickStreamStoreConfig;
+use crate::settings::Clickhouse;
 
 use super::{
     attribution::{decide, Click, Decision},
@@ -281,7 +281,7 @@ fn rejected_row(
 }
 
 impl ConversionStore {
-    pub fn new(settings: &ClickStreamStoreConfig) -> Self {
+    pub fn new(settings: &Clickhouse) -> Self {
         let mut client = Client::default()
             // Newer servers answer in ZSTD, which the client cannot read.
             .with_compression(Compression::None)
@@ -295,7 +295,7 @@ impl ConversionStore {
         }
         Self {
             client,
-            clicks_table: settings.table.clone(),
+            clicks_table: settings.clicks_table.clone(),
         }
     }
 
