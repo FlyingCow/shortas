@@ -29,6 +29,13 @@ scrape_configs:
     metrics_path: /metrics
     scrape_interval: 5s
 
+  # The click-tracker exposes metrics on port 9093 (not published on the host)
+  - job_name: 'click-tracker'
+    static_configs:
+      - targets: ['shortas-click-tracker:9093']
+    metrics_path: /metrics
+    scrape_interval: 5s
+
   # The conversion-attributor exposes metrics on port 9095
   - job_name: 'conversion-attributor'
     static_configs:

@@ -1,123 +1,12 @@
-use std::collections::HashMap;
-
 use chrono::DateTime;
 use chrono::Utc;
 
-pub mod aggs;
-pub mod aggs_pipe;
-pub mod click_stream;
 pub mod metrics;
-pub mod metrics_server;
-pub mod pipe;
 
 use serde::Deserialize;
 use serde::Serialize;
-use ulid::Ulid;
 
-pub use click_stream::ClickStreamSource;
 
-#[derive(Clone, Debug)]
-pub enum AggsPipeData {
-    Bool(bool),
-    Number(f64),
-    String(String),
-}
-
-impl AggsPipeData {
-    pub fn is_bool(&self, value: bool) -> bool {
-        if let AggsPipeData::Bool(bool_value) = &self {
-            return *bool_value == value;
-        }
-
-        false
-    }
-
-    pub fn is_string(&self, value: &str) -> bool {
-        if let AggsPipeData::String(str_value) = self {
-            return value.eq_ignore_ascii_case(str_value.as_str());
-        }
-
-        false
-    }
-
-    pub fn is_num(&self, value: f64) -> bool {
-        if let AggsPipeData::Number(num_value) = &self {
-            return *num_value == value;
-        }
-
-        false
-    }
-}
-
-#[derive(Debug)]
-pub struct AggsError {
-    pub utc: DateTime<Utc>,
-    pub tries: u16,
-    pub error: String,
-    pub stack_trace: String,
-}
-
-#[derive(Debug)]
-pub enum AggsState {
-    Ok,
-    Error(AggsError),
-}
-
-#[derive(Debug)]
-pub struct AggsPipeContext {
-    pub id: String,
-    pub utc: DateTime<Utc>,
-    pub click: ClickStreamItem,
-    pub data: HashMap<&'static str, AggsPipeData>,
-    pub state: AggsState,
-}
-
-impl AggsPipeContext {
-    pub fn new(click: ClickStreamItem) -> Self {
-        Self {
-            id: Ulid::new().to_string(),
-            utc: Utc::now(),
-            click,
-            data: HashMap::new(),
-            state: AggsState::Ok,
-        }
-    }
-}
-
-impl AggsPipeContext {
-    pub fn is_data_true(&self, bool_key: &'static str) -> bool {
-        let data_value = self.data.get(&bool_key);
-
-        if let Some(i) = data_value {
-            return i.is_bool(true);
-        }
-
-        false
-    }
-
-    ///
-    /// Adds a bool value to the context's data
-    ///
-    pub fn add_bool(&mut self, bool_key: &'static str, value: bool) {
-        let _ = &self.data.insert(bool_key, AggsPipeData::Bool(value));
-    }
-
-    ///
-    /// Adds a string value to the context's data
-    ///
-    pub fn add_string(&mut self, bool_key: &'static str, value: impl Into<String>) {
-        let _ = &self.data.insert(bool_key, AggsPipeData::String(value.into()));
-    }
-
-    ///
-    /// Adds a num value to the context's data
-    ///
-    pub fn add_num(&mut self, bool_key: &'static str, value: f64) {
-        let _ = &self.data.insert(bool_key, AggsPipeData::Number(value));
-    }
-}
-
-/// Trace span data from click-router
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct TraceSpan {
     pub name: String,

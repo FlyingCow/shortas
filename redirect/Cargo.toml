@@ -7,6 +7,7 @@ members = [
     "click-router-api",
     "click-tracker",
     "conversion-attributor",
+    "shortas-stream",
 ]
 
 [workspace.package]
@@ -21,11 +22,11 @@ documentation = "https://shortas.work/"
 [workspace.dependencies]
 # Local crates
 shortas-common = { path = "shortas-common" }
+shortas-stream = { path = "shortas-stream" }
 
 # Core async runtime and utilities
 tokio = { version = "1.47.1", features = ["full"] }
 tokio-util = "0.7.14"
-tokio-graceful-shutdown = "0.16.0"
 async-trait = "0.1.88"
 async-recursion = "1.1.1"
 futures = "0.3.31"
@@ -73,7 +74,6 @@ clickhouse = { version = "0.13.2", features = ["inserter", "chrono"] }
 fluvio = "0.50.1"
 kafka = "0.10.0"
 rdkafka = "0.37.0"
-flume = "0.11.1"
 lapin = "2.5"
 
 # Utilities and parsing

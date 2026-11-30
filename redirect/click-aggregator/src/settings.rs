@@ -1,9 +1,7 @@
 use config::{Config, ConfigError, Environment, File};
 use serde_derive::Deserialize;
 
-use crate::adapters::{
-    clickhouse::settings::Clickhouse, fluvio::settings::Fluvio, kafka::settings::Kafka,
-};
+use crate::adapters::{clickhouse::settings::Clickhouse, fluvio::Fluvio};
 
 #[derive(Debug, Deserialize, Clone)]
 #[allow(unused)]
@@ -17,7 +15,6 @@ pub struct Server {
 #[allow(unused)]
 pub struct Settings {
     pub clickhouse: Clickhouse,
-    pub kafka: Kafka,
     pub fluvio: Fluvio,
 }
 const DEV_RUN_MODE: &'static str = "development";

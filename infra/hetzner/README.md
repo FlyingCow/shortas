@@ -80,6 +80,18 @@ When moving to the version where Click Aggregator no longer attributes conversio
 
 To roll back after step 2, set `IMAGE_TAG` back, run `./deploy.sh app --singleton click-aggregator`, then `docker stop shortas-conversion-attributor`.
 
+### Click delivery
+
+Click Tracker and Click Aggregator commit their stream position only after a batch is published or stored, and finish their current batch when stopped. Their metrics are on `app-node-1:9093` and `app-node-1:9090`. Prometheus alerts aren't set up; watch `clicks_dropped_total`, `tracker_publish_retries_total` and `aggregator_insert_retries_total` for anything above zero.
+
+When moving to this version, bump `IMAGE_TAG` and deploy in this order:
+
+1. On app-node-1, `./deploy.sh app --singleton click-aggregator`. Then check that `aggregator_clicks_processed_total` is rising.
+2. On app-node-1, `./deploy.sh app --singleton click-tracker`. Then check that `tracker_clicks_total{outcome="published"}` is rising.
+3. `./deploy.sh app` on each app node in turn, which updates Click Router.
+
+Each reader continues from the position its consumer committed before, and topics and tables are unchanged. To roll back one service, set `IMAGE_TAG` back and redeploy only that service.
+
 ## Before going live
 
 - Replace every `changeme-*` with `openssl rand -hex 24`. A shared secret must have the same value in every node's `.env`.

@@ -30,7 +30,7 @@ iteration_seconds = 1
 [fluvio.hit_stream]
 topic = "hit-stream-main"
 host = "sc:9003"
-batch_size = 500      # Optimized: balance between throughput and latency
+batch_size = 524288        # Bytes: half of Fluvio's 1 MB request limit, which a full 1 MB batch exceeds. A click is ~400-600 bytes
 linger = 100          # 100ms batching window
 
 [uaparser]

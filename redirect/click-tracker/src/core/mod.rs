@@ -6,7 +6,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 pub mod aggs;
-pub mod hit_stream;
 pub mod location;
 pub mod pipe;
 pub mod session;
@@ -14,7 +13,6 @@ pub mod tracking_pipe;
 pub mod user_agent;
 pub mod user_settings;
 
-pub use hit_stream::HitStreamSource;
 use session::Session;
 use ulid::Ulid;
 pub use user_agent::UserAgentDetector;

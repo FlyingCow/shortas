@@ -220,6 +220,7 @@ services:
     environment:
       - RUST_LOG=warn
       - LOKI_URL=http://shortas-loki:3100
+      - METRICS_PORT=9093
       - APP_RUN_MODE=production
     depends_on:
       redis:

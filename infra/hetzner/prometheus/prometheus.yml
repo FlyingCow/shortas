@@ -31,6 +31,14 @@ scrape_configs:
     metrics_path: /metrics
     scrape_interval: 5s
 
+  # click-tracker is a singleton too, next to click-aggregator.
+  - job_name: 'click-tracker'
+    static_configs:
+      - targets:
+          - 'app-node-1:9093'
+    metrics_path: /metrics
+    scrape_interval: 5s
+
   # conversion-attributor is a singleton too, next to click-aggregator.
   - job_name: 'conversion-attributor'
     static_configs:

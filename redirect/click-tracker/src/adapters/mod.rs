@@ -11,21 +11,18 @@ pub mod uaparser;
 use anyhow::Result;
 use aws::user_settings_store::DynamoUserSettingsStore;
 use chrono::{DateTime, Utc};
-use flume::Sender;
 use fluvio::FluvioClickAggsRegistrar;
 use geo_ip::geo_ip_location_detector::GeoIPLocationDetector;
 use kafka::KafkaClickAggsRegistrar;
 use moka::user_settings_cache::MokaUserSettingsCache;
 use redis::session_detector::RedisSessionDetector;
 use std::net::IpAddr;
-use tokio_util::sync::CancellationToken;
 use uaparser::user_agent_detector::UAParserUserAgentDetector;
 
 use crate::{
-    FluvioHitStream, KafkaHitStream,
     adapters::mongodb::user_settings_store::MongodbUserSettingsStore,
     core::{
-        ClickStreamItem, Country, Hit, HitStreamSource, UserAgent, UserAgentDetector,
+        ClickStreamItem, Country, UserAgent, UserAgentDetector,
         UserSettingsCache, UserSettingsStore,
         aggs::ClickAggsRegistrar,
         location::LocationDetector,
@@ -60,19 +57,11 @@ impl ClickAggsRegistrar for ClickAggsRegistrarType {
             ClickAggsRegistrarType::Fluvio(registrar) => registrar.register(click).await,
         }
     }
-}
 
-pub enum HitStreamSourceType {
-    Kafka(KafkaHitStream),
-    Fluvio(FluvioHitStream),
-}
-
-#[async_trait::async_trait]
-impl HitStreamSource for HitStreamSourceType {
-    async fn pull(&self, ts: Sender<Hit>, token: CancellationToken) -> Result<()> {
+    async fn flush(&self) -> Result<()> {
         match self {
-            HitStreamSourceType::Kafka(stream) => stream.pull(ts, token).await,
-            HitStreamSourceType::Fluvio(stream) => stream.pull(ts, token).await,
+            ClickAggsRegistrarType::Kafka(registrar) => registrar.flush().await,
+            ClickAggsRegistrarType::Fluvio(registrar) => registrar.flush().await,
         }
     }
 }
