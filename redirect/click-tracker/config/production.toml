@@ -1,5 +1,4 @@
 [pipeline]
-channel_capacity = 5000       # Bounded channel buffer size (increased from CPUs/2)
 # parallelism = 4             # Optional: Override auto-detection (CPUs/2)
 
 [aws]
@@ -33,8 +32,8 @@ consumer = "hit-tracker"
 [fluvio.click_aggs]
 topic = "click-aggs-main"
 host = "sc:9003"
-batch_size = 500           # Optimized: Increased from 100 for better throughput
-linger_millis = 100        # Optimized: Reduced from 500ms for lower latency
+batch_size = 524288        # Bytes: half of Fluvio's 1 MB request limit, which a full 1 MB batch exceeds. A click is ~400-600 bytes
+linger_millis = 100
 
 
 [uaparser]

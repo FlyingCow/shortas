@@ -1,24 +1,24 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use clickhouse::{inserter::Inserter, Client, Row};
+use clickhouse::{Client, Row};
 use serde::{Deserialize, Serialize};
 use settings::ClickStreamStoreConfig;
-use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
-use tracing::{debug, error, info, warn};
 
 use crate::core::ClickStreamItem;
 
-use super::ClickStreamStore;
-
 pub mod settings;
 
+/// Longest an INSERT may take before it is abandoned and tried again.
+const INSERT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Writes clicks to ClickHouse, one INSERT per batch. Each INSERT is ended
+/// before returning, so none is left open for ClickHouse to abandon.
 #[derive(Clone)]
 pub struct ClickhouseClickStreamStore {
-    inserter: Arc<Mutex<Inserter<ClickStreamItemRow>>>,
-    token: CancellationToken,
+    client: Client,
+    table: String,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -84,129 +84,82 @@ impl Row for ClickStreamItemRow {
 }
 
 impl ClickhouseClickStreamStore {
-    pub async fn new(settings: ClickStreamStoreConfig, token: CancellationToken) -> Result<Self> {
+    pub fn new(settings: &ClickStreamStoreConfig) -> Self {
         let mut client = Client::default()
             .with_url(&settings.url)
             .with_database(&settings.database);
-
         if let Some(user) = &settings.user {
             client = client.with_user(user);
         }
-
         if let Some(password) = &settings.password {
             client = client.with_password(password);
         }
+        Self {
+            client,
+            table: settings.table.clone(),
+        }
+    }
 
-        let inserter = client
-            .inserter::<ClickStreamItemRow>(&settings.table)?
-            // Slice the stream into chunks (one `INSERT` per chunk) by time.
-            // See documentation of `with_period` for details.
-            .with_period(Some(Duration::from_millis(settings.period_millis)))
-            // If you have a lot of parallel inserters (e.g. on multiple nodes),
-            // it's reasonable to add some bias to the period to spread the load.
-            .with_period_bias(settings.period_bias)
-            // We also can use other limits. This is useful when the stream is
-            // recovered after a long time of inactivity (e.g. restart of service or CH).
-            .with_max_rows(settings.max_rows);
-
-        Ok(Self {
-            inserter: Arc::new(Mutex::new(inserter)),
-            token,
+    /// Stores `rows` in one INSERT. If this fails, none or all of them may be
+    /// stored.
+    pub async fn insert(&self, rows: &[ClickStreamItemRow]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        tokio::time::timeout(INSERT_TIMEOUT, async {
+            let mut insert = self.client.insert::<ClickStreamItemRow>(&self.table)?;
+            for row in rows {
+                insert.write(row).await?;
+            }
+            insert.end().await
         })
+        .await
+        .context("the insert timed out")?
+        .context("the insert failed")
     }
 }
 
-#[async_trait::async_trait]
-impl ClickStreamStore for ClickhouseClickStreamStore {
-    async fn register(&mut self, click: ClickStreamItem) -> Result<()> {
-        let mut inserter = self.inserter.lock().await;
-
-        // Convert Option fields to non-nullable with default values
-        const UNKNOWN: &str = "_unknown";
-        let epoch = DateTime::from_timestamp(0, 0).unwrap();
-
-        // Validate required fields - skip rows with empty required fields
-        if click.id.is_empty() || click.owner_id.is_empty() || click.creator_id.is_empty() 
-            || click.route_id.is_empty() || click.workspace_id.is_empty() 
-            || click.dest.is_empty() || click.ip.is_empty() {
-            warn!(
-                "Skipping invalid clickstream item - missing required fields: id={}, owner_id={}, creator_id={}, route_id={}, workspace_id={}, dest={}, ip={}",
-                click.id, click.owner_id, click.creator_id, click.route_id, 
-                click.workspace_id, click.dest, click.ip
-            );
-            return Ok(()); // Skip this record
-        }
-
-        // Debug: Log valid records being written
-        debug!(
-            "Writing clickstream: id={}, route_id={}, workspace_id={}, dest={}, ip={}",
-            click.id, click.route_id, click.workspace_id, click.dest, click.ip
+/// The row of a click, or `None` when a required field is empty.
+pub fn row(click: ClickStreamItem) -> Option<ClickStreamItemRow> {
+    const UNKNOWN: &str = "_unknown";
+    let unknown = |value: Option<String>| value.unwrap_or_else(|| UNKNOWN.to_string());
+    let required = [
+        &click.id, &click.owner_id, &click.creator_id, &click.route_id,
+        &click.workspace_id, &click.dest, &click.ip,
+    ];
+    if required.iter().any(|field| field.is_empty()) {
+        tracing::warn!(
+            id = %click.id, owner_id = %click.owner_id, creator_id = %click.creator_id,
+            route_id = %click.route_id, workspace_id = %click.workspace_id,
+            dest = %click.dest, ip = %click.ip,
+            "Skipping a click with missing required fields"
         );
-
-        let result = inserter.write(&ClickStreamItemRow {
-            id: click.id,
-            owner_id: click.owner_id,
-            creator_id: click.creator_id,
-            route_id: click.route_id,
-            workspace_id: click.workspace_id,
-            created: click.created,
-            dest: click.dest,
-            ip: click.ip,
-            // Geographic fields with default
-            continent: click.continent.unwrap_or_else(|| UNKNOWN.to_string()),
-            country: click.country.unwrap_or_else(|| UNKNOWN.to_string()),
-            location: click.location.unwrap_or_else(|| UNKNOWN.to_string()),
-            // OS fields with default
-            os_family: click.os_family.unwrap_or_else(|| UNKNOWN.to_string()),
-            os_version: click.os_version.unwrap_or_else(|| UNKNOWN.to_string()),
-            // User agent fields with default
-            user_agent_family: click
-                .user_agent_family
-                .unwrap_or_else(|| UNKNOWN.to_string()),
-            user_agent_version: click
-                .user_agent_version
-                .unwrap_or_else(|| UNKNOWN.to_string()),
-            // Device fields with default
-            device_brand: click.device_brand.unwrap_or_else(|| UNKNOWN.to_string()),
-            device_family: click.device_family.unwrap_or_else(|| UNKNOWN.to_string()),
-            device_model: click.device_model.unwrap_or_else(|| UNKNOWN.to_string()),
-            // Session fields with defaults
-            session_first: click.session_first.unwrap_or(epoch),
-            session_clicks: click.session_clicks.unwrap_or(0) as u64,
-            // Boolean to u8 conversion
-            is_unique: if click.is_unique { 1 } else { 0 },
-            is_bot: if click.is_bot { 1 } else { 0 },
-            is_trackable: u8::from(click.is_trackable),
-        });
-        
-        // Handle write errors
-        if let Err(e) = result {
-            error!("Failed to write to ClickHouse inserter: {}", e);
-            return Err(e.into());
-        }
-
-        let result = inserter.commit().await;
-        // Handle write errors
-        if let Err(e) = result {
-            error!("Failed to write to ClickHouse inserter: {}", e);
-            return Err(e.into());
-        }
-
-        debug!("Successfully queued clickstream record to inserter buffer");
-
-        // Check if cancellation token is triggered for shutdown commit
-        if self.token.is_cancelled() {
-            info!("Cancellation triggered - forcing commit to ClickHouse");
-            let r = inserter.commit().await;
-            if let Err(e) = r {
-                error!("Failed to commit to ClickHouse: {}", e);
-                return Err(e.into());
-            }
-            info!("Successfully committed to ClickHouse on shutdown");
-        }
-        // Note: Auto-commits happen based on with_period and with_max_rows settings
-        // configured during inserter initialization
-
-        Ok(())
+        return None;
     }
+    let epoch = DateTime::from_timestamp(0, 0).unwrap();
+    Some(ClickStreamItemRow {
+        id: click.id,
+        owner_id: click.owner_id,
+        creator_id: click.creator_id,
+        route_id: click.route_id,
+        workspace_id: click.workspace_id,
+        created: click.created,
+        dest: click.dest,
+        ip: click.ip,
+        continent: unknown(click.continent),
+        country: unknown(click.country),
+        location: unknown(click.location),
+        os_family: unknown(click.os_family),
+        os_version: unknown(click.os_version),
+        user_agent_family: unknown(click.user_agent_family),
+        user_agent_version: unknown(click.user_agent_version),
+        device_brand: unknown(click.device_brand),
+        device_family: unknown(click.device_family),
+        device_model: unknown(click.device_model),
+        session_first: click.session_first.unwrap_or(epoch),
+        session_clicks: click.session_clicks.unwrap_or(0) as u64,
+        is_unique: click.is_unique.into(),
+        is_bot: click.is_bot.into(),
+        is_trackable: click.is_trackable.into(),
+    })
 }

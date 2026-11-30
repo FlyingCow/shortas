@@ -24,6 +24,12 @@ scrape_configs:
     metrics_path: /metrics
     scrape_interval: 5s
 
+  - job_name: 'click-tracker'
+    static_configs:
+      - targets: ['click-tracker:9093']
+    metrics_path: /metrics
+    scrape_interval: 5s
+
   - job_name: 'conversion-attributor'
     static_configs:
       - targets: ['conversion-attributor:9095']

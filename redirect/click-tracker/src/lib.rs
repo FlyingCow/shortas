@@ -1,9 +1,7 @@
 pub mod adapters;
-pub mod app;
 pub mod core;
+pub mod metrics;
 pub mod settings;
+pub mod tracker;
 
-pub use adapters::fluvio::FluvioHitStream;
-pub use adapters::kafka::KafkaHitStream;
-pub use app::App;
 pub use settings::Settings;

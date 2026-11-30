@@ -1,17 +1,15 @@
-use std::time::Duration;
+use std::{thread::available_parallelism, time::Duration};
 
-use anyhow::Result;
-
-use std::result::Result::Ok;
+use anyhow::{Context, Result};
 
 use clap::Parser;
 use click_tracker::{
-    App, FluvioHitStream, KafkaHitStream, Settings,
+    Settings,
     adapters::{
         aws::user_settings_store::DynamoUserSettingsStore,
         mongodb::user_settings_store::MongodbUserSettingsStore,
         rabbitmq::consumer,
-        ClickAggsRegistrarType, HitStreamSourceType, LocationDetectorType, SessionDetectorType,
+        ClickAggsRegistrarType, LocationDetectorType, SessionDetectorType,
         UserAgentDetectorType, UserSettingsCacheType,
         fluvio::FluvioClickAggsRegistrar,
         geo_ip::geo_ip_location_detector::GeoIPLocationDetector,
@@ -19,17 +17,22 @@ use click_tracker::{
         redis::session_detector::RedisSessionDetector,
         uaparser::user_agent_detector::UAParserUserAgentDetector,
     },
-    core::{
-        pipe::modules::clicks::{
-            ClickModules, aggregate::AggregateModule, init::InitModule,
-            location::EnrichLocationModule, session::EnrichSessionModule,
-            user_agent::EnrichUserAgentModule,
-        },
-        tracking_pipe::TrackingPipe,
+    core::pipe::modules::clicks::{
+        ClickModules, aggregate::AggregateModule, init::InitModule,
+        location::EnrichLocationModule, session::EnrichSessionModule,
+        user_agent::EnrichUserAgentModule,
     },
+    metrics,
+    tracker::Tracker,
 };
-use tokio_graceful_shutdown::{SubsystemBuilder, SubsystemHandle, Toplevel};
+use shortas_stream::{Counters, ReaderConfig, Tasks, metrics_server};
+use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
+
+/// Most hits in a batch, and so the most a crash can publish twice.
+const MAX_BATCH: usize = 1_000;
+/// Longest a hit waits for others before its batch is tracked.
+const BATCH_TIME: Duration = Duration::from_millis(500);
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -40,31 +43,22 @@ pub struct Args {
     pub config_path: String,
 }
 
-async fn init_modules(settings: &Settings, token: CancellationToken) -> Vec<ClickModules> {
-    let init = InitModule;
-
-    let aggregate = AggregateModule::new(ClickAggsRegistrarType::Fluvio(
-        FluvioClickAggsRegistrar::new(&settings.fluvio.click_aggs, token).await,
-    ));
-
+async fn init_modules(settings: &Settings, registrar: ClickAggsRegistrarType) -> Vec<ClickModules> {
     let location = EnrichLocationModule::new(LocationDetectorType::GeoIP(
         GeoIPLocationDetector::new(&settings.geo_ip),
     ));
-
     let session = EnrichSessionModule::new(SessionDetectorType::Redis(
         RedisSessionDetector::new(&settings.redis).await,
     ));
-
     let user_agent = EnrichUserAgentModule::new(UserAgentDetectorType::UAParser(
         UAParserUserAgentDetector::new(settings.uaparser.yaml.as_str()),
     ));
-
     vec![
-        ClickModules::Init(init),
+        ClickModules::Init(InitModule),
         ClickModules::Location(location),
         ClickModules::Session(session),
         ClickModules::UserAgent(user_agent),
-        ClickModules::Aggregate(aggregate),
+        ClickModules::Aggregate(AggregateModule::new(registrar)),
     ]
 }
 
@@ -102,25 +96,64 @@ async fn init_user_settings_cache_for_rabbitmq(
     Some(UserSettingsCacheType::Moka(cache))
 }
 
-async fn init_sources(settings: Settings) -> Vec<HitStreamSourceType> {
-    let _kafka_stream = KafkaHitStream;
-    let fluvio_stream = FluvioHitStream::connect(settings.fluvio.hit_stream).await;
-    vec![
-        HitStreamSourceType::Fluvio(fluvio_stream),
-        // HitStreamSourceType::Kafka(kafka_stream),
-    ]
+fn init_tracing() {
+    use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let loki_url = std::env::var("LOKI_URL").unwrap_or_else(|_| "http://loki:3100".to_string());
+    let loki = url::Url::parse(&loki_url).ok().and_then(|url| {
+        tracing_loki::builder()
+            .label("service", "click-tracker")
+            .ok()
+            .and_then(|b| b.build_url(url).ok())
+    });
+    let registry = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer());
+    match loki {
+        Some((layer, task)) => {
+            registry.with(layer).init();
+            tokio::spawn(task);
+        }
+        None => {
+            registry.init();
+            eprintln!("click-tracker: Failed to initialize Loki logging");
+        }
+    }
 }
 
-async fn start(token: CancellationToken) -> Result<()> {
+/// Cancels `token` on SIGTERM or SIGINT.
+fn cancel_on_signals(token: CancellationToken) -> Result<()> {
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = term.recv() => {},
+            _ = int.recv() => {},
+        }
+        tracing::info!("Shutting down");
+        token.cancel();
+    });
+    Ok(())
+}
+
+/// Runs until a signal, or until any task stops, which is an error.
+#[tokio::main]
+async fn main() -> Result<()> {
+    dotenv::from_filename("./.env").ok();
+    init_tracing();
+
     let args = Args::parse();
+    let settings = Settings::new(Some(args.run_mode.as_str()), Some(args.config_path.as_str()))
+        .context("loading settings")?;
+    let port = std::env::var("METRICS_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(9093);
+    metrics::init();
 
-    let settings = Settings::new(
-        Some(args.run_mode.as_str()),
-        Some(args.config_path.as_str()),
-    )
-    .expect("Can not load settings toml.");
-
-    let modules = init_modules(&settings, token.clone()).await;
+    let token = CancellationToken::new();
+    cancel_on_signals(token.clone())?;
 
     if let (Some(rmq), Some(user_settings_cache)) = (
         settings.rabbitmq.as_ref(),
@@ -131,94 +164,40 @@ async fn start(token: CancellationToken) -> Result<()> {
         tracing::warn!("RabbitMQ configured but user settings cache init skipped");
     }
 
-    let pipe = TrackingPipe::new(modules);
-
-    let mut threads = App::run(
-        init_sources(settings.clone()).await,
-        pipe,
-        token,
-        settings.pipeline.channel_capacity,
-        settings.pipeline.parallelism,
-    )
-    .await
-    .expect("Could not run app");
-
-    while let Some(res) = threads.join_next().await {
-        match res {
-            Ok(_) => {
-                tracing::info!("Task finished");
-            }
-            Err(err) => {
-                tracing::error!("Task failed: {:?}", err);
-                // Handle the error appropriately
-            }
-        }
-    }
-
-    Ok(())
-}
-
-async fn tracking_subsystem(subsys: SubsystemHandle) -> Result<()> {
-    let token: CancellationToken = CancellationToken::new();
-
-    tokio::select! {
-        _ = subsys.on_shutdown_requested() => {
-            tracing::info!("Tracking cancelled.");
-            token.cancel();
-        },
-        _ = start(token.clone()) => {
-            subsys.request_shutdown();
-        }
+    let registrar = ClickAggsRegistrarType::Fluvio(
+        FluvioClickAggsRegistrar::new(&settings.fluvio.click_aggs, token.clone()).await?,
+    );
+    let modules = init_modules(&settings, registrar.clone()).await;
+    let parallelism = settings
+        .pipeline
+        .parallelism
+        .unwrap_or_else(|| usize::from(available_parallelism().unwrap()) / 2);
+    let counters = Counters::register("tracker").context("registering reader counters")?;
+    let mut tracker = Tracker::new(modules, parallelism, registrar, counters.clone());
+    let stream = &settings.fluvio.hit_stream;
+    let config = ReaderConfig {
+        host: stream.host.clone(),
+        topic: stream.topic.clone(),
+        consumer: stream.consumer.clone(),
+        max_batch: MAX_BATCH,
+        batch_time: BATCH_TIME,
     };
 
-    Ok(())
-}
-
-#[tokio::main]
-async fn main() -> Result<()> {
-    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-
-    dotenv::from_filename("./.env").ok();
-
-    // Initialize tracing with Loki integration
-    let loki_url = std::env::var("LOKI_URL").unwrap_or_else(|_| "http://loki:3100".to_string());
-
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("warn"));
-
-    let loki_result = url::Url::parse(&loki_url)
-        .ok()
-        .and_then(|url| {
-            tracing_loki::builder()
-                .label("service", "click-tracker")
-                .ok()
-                .and_then(|b| b.build_url(url).ok())
-        });
-
-    match loki_result {
-        Some((loki_layer, loki_task)) => {
-            tracing_subscriber::registry()
-                .with(filter)
-                .with(tracing_subscriber::fmt::layer())
-                .with(loki_layer)
-                .init();
-            tokio::spawn(loki_task);
+    let mut tasks = Tasks::default();
+    let metrics_token = token.clone();
+    tasks.spawn("metrics", async move {
+        if let Err(e) = metrics_server::serve(port, metrics_token).await {
+            tracing::error!("Metrics server failed: {e:#}");
         }
-        None => {
-            tracing_subscriber::registry()
-                .with(filter)
-                .with(tracing_subscriber::fmt::layer())
-                .init();
-            eprintln!("click-tracker: Failed to initialize Loki logging");
-        }
+    });
+    let read_token = token.clone();
+    tasks.spawn("read", async move {
+        shortas_stream::run(&config, &mut tracker, &counters, &read_token).await;
+    });
+
+    let result = tasks.supervise(&token).await;
+    if let Err(e) = &result {
+        tracing::error!("Click tracking stopped: {e:#}");
     }
-
-    // Setup and execute subsystem tree
-    Toplevel::new(|s| async move {
-        s.start(SubsystemBuilder::new("Tracking", tracking_subsystem));
-    })
-    .catch_signals()
-    .handle_shutdown_requests(Duration::from_millis(1000))
-    .await
-    .map_err(Into::into)
+    result
 }

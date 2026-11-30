@@ -4,9 +4,6 @@ use serde_derive::Deserialize;
 #[allow(unused)]
 pub struct ClickStreamStoreConfig {
     pub url: String,
-    pub max_rows: u64,
-    pub period_millis: u64,
-    pub period_bias: f64,
     pub database: String,
     pub table: String,
     pub user: Option<String>,

@@ -33,6 +33,7 @@ COPY redirect/click-aggregator/ ./redirect/click-aggregator/
 COPY redirect/click-aggregator-api/ ./redirect/click-aggregator-api/
 COPY redirect/conversion-attributor/ ./redirect/conversion-attributor/
 COPY redirect/shortas-common/ ./redirect/shortas-common/
+COPY redirect/shortas-stream/ ./redirect/shortas-stream/
 COPY redirect/data/ ./redirect/data/
 
 # Build application

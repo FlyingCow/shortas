@@ -10,16 +10,13 @@ documentation.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+shortas-stream.workspace = true
 chrono.workspace = true
 clap.workspace = true
 clickhouse.workspace = true
 config.workspace = true
 dotenv.workspace = true
-fluvio.workspace = true
-futures.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
 lazy_static.workspace = true
 prometheus.workspace = true
 serde.workspace = true

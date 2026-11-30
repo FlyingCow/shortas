@@ -2,7 +2,6 @@
 
 pub mod attribution;
 pub mod consumer;
-pub mod metrics_server;
 pub mod reconciler;
 pub mod record;
 pub mod settings;
@@ -10,15 +9,13 @@ pub mod store;
 #[cfg(test)]
 mod store_tests;
 
-use std::{collections::HashMap, future::Future, time::Duration};
+use std::{future::Future, time::Duration};
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use lazy_static::lazy_static;
-use prometheus::{
-    register_int_counter, register_int_counter_vec, register_int_gauge, IntCounter, IntCounterVec,
-    IntGauge,
-};
-use tokio::task::{Id, JoinSet};
+use prometheus::{register_int_counter_vec, register_int_gauge, IntCounterVec, IntGauge};
+pub use shortas_stream::{metrics_server, Tasks};
+use shortas_stream::Counters;
 use tokio_util::sync::CancellationToken;
 
 use settings::Settings;
@@ -41,11 +38,6 @@ lazy_static! {
         "Conversion events counted as unattributed whose click is still looked for"
     )
     .unwrap();
-    pub(crate) static ref SKIPPED: IntCounter = register_int_counter!(
-        "conversion_stream_skipped_total",
-        "Records the conversion stream skipped, which were read again"
-    )
-    .unwrap();
     pub(crate) static ref ERRORS: IntCounterVec = register_int_counter_vec!(
         "conversion_errors_total",
         "Failed conversion operations, which are retried",
@@ -54,51 +46,19 @@ lazy_static! {
     .unwrap();
 }
 
-const RETRY_DELAY: Duration = Duration::from_secs(5);
-
-/// Tasks that run until cancelled. Any of them ending stops them all.
-#[derive(Default)]
-pub struct Tasks {
-    set: JoinSet<()>,
-    names: HashMap<Id, &'static str>,
-}
-
-impl Tasks {
-    pub fn spawn(&mut self, name: &'static str, task: impl Future<Output = ()> + Send + 'static) {
-        let id = self.set.spawn(task).id();
-        self.names.insert(id, name);
-    }
-
-    /// Waits for the first task to end. Returns `Ok` when it ended because
-    /// `token` was cancelled, and otherwise an error naming it, so that the
-    /// process exits and is restarted. The other tasks are cancelled, then
-    /// aborted when this is dropped.
-    pub async fn supervise(mut self, token: &CancellationToken) -> Result<()> {
-        let ended = self.set.join_next_with_id().await;
-        let shutdown = token.is_cancelled();
-        token.cancel();
-        let name = |id: &Id| self.names.get(id).copied().unwrap_or("unknown");
-        match ended {
-            None => Err(anyhow!("nothing was started")),
-            Some(_) if shutdown => Ok(()),
-            Some(Ok((id, ()))) => Err(anyhow!("{} stopped", name(&id))),
-            Some(Err(e)) if e.is_panic() => Err(anyhow!("{} panicked", name(&e.id()))),
-            Some(Err(e)) => Err(anyhow!("{} was cancelled", name(&e.id()))),
-        }
-    }
-}
 
 /// Adds the consumer, the reconciler and the late re-checks to `tasks`.
 pub fn spawn(settings: &Settings, token: &CancellationToken, tasks: &mut Tasks) {
     let store = ConversionStore::new(&settings.clickhouse);
 
-    let (stream, consumer_store, consumer_token) =
-        (settings.stream.clone(), store.clone(), token.clone());
+    let config = consumer::reader_config(&settings.stream);
+    let counters = Counters::register("conversion").expect("conversion counters are registered once");
+    let (mut storer, consumer_token) = (
+        consumer::Storer { store: store.clone(), counters: counters.clone() },
+        token.clone(),
+    );
     tasks.spawn("consume", async move {
-        repeat("consume", RETRY_DELAY, &consumer_token, || {
-            consumer::consume(&stream, &consumer_store)
-        })
-        .await;
+        shortas_stream::run(&config, &mut storer, &counters, &consumer_token).await;
     });
 
     let (interval, reconcile_store, reconcile_token) = (
@@ -153,42 +113,6 @@ where
 mod tests {
     use super::*;
 
-    fn forever(token: &CancellationToken) -> impl Future<Output = ()> + Send + 'static {
-        let token = token.clone();
-        async move { token.cancelled().await }
-    }
-
-    #[tokio::test]
-    async fn a_panic_stops_everything() {
-        let token = CancellationToken::new();
-        let mut tasks = Tasks::default();
-        tasks.spawn("waits", forever(&token));
-        tasks.spawn("breaks", async { panic!("broken") });
-        let error = tasks.supervise(&token).await.unwrap_err();
-        assert_eq!(error.to_string(), "breaks panicked");
-        assert!(token.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn a_task_returning_stops_everything() {
-        let token = CancellationToken::new();
-        let mut tasks = Tasks::default();
-        tasks.spawn("waits", forever(&token));
-        tasks.spawn("returns", async {});
-        let error = tasks.supervise(&token).await.unwrap_err();
-        assert_eq!(error.to_string(), "returns stopped");
-    }
-
-    #[tokio::test]
-    async fn cancelling_is_a_clean_stop() {
-        let token = CancellationToken::new();
-        let mut tasks = Tasks::default();
-        tasks.spawn("waits", forever(&token));
-        tasks.spawn("also waits", forever(&token));
-        token.cancel();
-        tasks.supervise(&token).await.unwrap();
-    }
-
     #[tokio::test]
     async fn errors_are_retried_in_place() {
         let token = CancellationToken::new();
@@ -200,7 +124,7 @@ mod tests {
                 if runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                     stop.cancel();
                 }
-                Err(anyhow!("store unavailable"))
+                Err(anyhow::anyhow!("store unavailable"))
             }
         })
         .await;

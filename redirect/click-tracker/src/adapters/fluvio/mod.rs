@@ -1,130 +1,134 @@
-use anyhow::{Context, Result};
-use flume::Sender;
+use anyhow::{Context, Result, bail};
 use fluvio::{
-    Compression, Fluvio, FluvioClusterConfig, Offset, RecordKey, TopicProducer,
-    TopicProducerConfigBuilder,
-    consumer::{ConsumerConfigExtBuilder, ConsumerStream, OffsetManagementStrategy},
-    spu::SpuSocketPool,
+    Compression, Fluvio, FluvioClusterConfig, RecordKey, TopicProducer, TopicProducerConfigBuilder,
+    ProduceOutput, spu::SpuSocketPool,
 };
-use futures::StreamExt;
-use settings::{ClickAggsConfig, HitStreamConfig};
-use std::time::Duration;
+use settings::ClickAggsConfig;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::{ClickStreamItem, Hit, HitStreamSource, aggs::ClickAggsRegistrar};
+use crate::{
+    core::{ClickStreamItem, aggs::ClickAggsRegistrar},
+    metrics::PUBLISH_RETRIES,
+};
 
-const FLUVIO_SEND_TIMEOUT_SECS: u64 = 10;  // 10 second timeout for Fluvio send operations
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const ACK_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 pub mod settings;
 
-#[allow(dead_code)]
-pub struct FluvioHitStream {
-    settings: HitStreamConfig,
-    fluvio: Fluvio,
-}
-
-impl FluvioHitStream {
-    pub async fn connect(settings: HitStreamConfig) -> Self {
-        let fluvio = Fluvio::connect_with_config(&FluvioClusterConfig::new(settings.host.clone()))
-            .await
-            .expect("Can not connect to fluvio cluster.");
-        Self { settings, fluvio }
-    }
-}
-
-#[async_trait::async_trait]
-impl HitStreamSource for FluvioHitStream {
-    async fn pull(&self, ts: Sender<Hit>, token: CancellationToken) -> Result<()> {
-        let settings = self.settings.clone();
-
-        let config = ConsumerConfigExtBuilder::default()
-            .topic(settings.topic)
-            .offset_consumer(settings.consumer)
-            .offset_start(Offset::beginning())
-            .offset_strategy(OffsetManagementStrategy::Auto)
-            .offset_flush(Duration::from_millis(10000))
-            .max_bytes(100000000)
-            .build()
-            .expect("Failed to build consumer config");
-
-        let mut stream = self
-            .fluvio
-            .consumer_with_config(config)
-            .await
-            .expect("Can not create fluvio hits consumer.");
-
-        while let Some(Ok(record)) = stream.next().await {
-            let hit =
-                serde_json::from_slice(record.as_ref()).expect("Can not deserialize hit object.");
-
-            ts.send(hit).expect("Can not re-send a hit to consumer.");
-
-            if token.is_cancelled() {
-                break;
-            }
-        }
-
-        // synchronously flush for shutdown (or none if intentionally ending processing)
-        let _ = stream.offset_flush().await;
-
-        Ok(())
-    }
-}
-
+/// Publishes clicks in the producer's batches. `register` queues a click;
+/// `flush` returns once every queued click is acknowledged, publishing again
+/// the ones that failed.
 #[derive(Clone)]
 pub struct FluvioClickAggsRegistrar {
     producer: TopicProducer<SpuSocketPool>,
+    /// Clicks sent since the last flush, with their acknowledgements.
+    pending: Arc<Mutex<Vec<(Vec<u8>, ProduceOutput)>>>,
     token: CancellationToken,
 }
 
 impl FluvioClickAggsRegistrar {
-    pub async fn new(settings: &ClickAggsConfig, token: CancellationToken) -> Self {
-        // Use config builder to create a topic producer config
+    pub async fn new(settings: &ClickAggsConfig, token: CancellationToken) -> Result<Self> {
         let producer_config = TopicProducerConfigBuilder::default()
             .batch_size(settings.batch_size)
             .linger(Duration::from_millis(settings.linger_millis))
             .compression(Compression::Gzip)
             .build()
-            .expect("Failed to create topic producer config");
-
-        let config = FluvioClusterConfig::new(&settings.host);
-
-        // Connet to fluvio cluster & create a producer
-        let fluvio = Fluvio::connect_with_config(&config)
+            .context("building the producer config")?;
+        let fluvio = Fluvio::connect_with_config(&FluvioClusterConfig::new(&settings.host))
             .await
-            .expect("Failed to connect to Fluvio");
-
+            .context("connecting to Fluvio")?;
         let producer = fluvio
             .topic_producer_with_config(&settings.topic, producer_config)
             .await
-            .expect("Failed to create a producer");
+            .context("creating the producer")?;
+        Ok(Self {
+            producer,
+            pending: Arc::default(),
+            token,
+        })
+    }
 
-        Self { producer, token }
+    /// Queues `record`, trying again until the producer takes it. Gives up
+    /// only when stopping.
+    async fn send(&self, record: Vec<u8>) -> Result<()> {
+        let mut delay = RETRY_DELAY;
+        loop {
+            let sent = timeout(SEND_TIMEOUT, self.producer.send(RecordKey::NULL, record.clone()))
+                .await
+                .context("publishing timed out")
+                .and_then(|sent| sent.context("publishing failed"));
+            match sent {
+                Ok(output) => {
+                    self.pending.lock().unwrap().push((record, output));
+                    return Ok(());
+                }
+                Err(e) => self.retry_after(e, &mut delay).await?,
+            }
+        }
+    }
+
+    /// Counts a failed publish and waits before the next try, or fails when
+    /// stopping.
+    async fn retry_after(&self, error: anyhow::Error, delay: &mut Duration) -> Result<()> {
+        if self.token.is_cancelled() {
+            return Err(error.context("stopped before the click was published"));
+        }
+        PUBLISH_RETRIES.inc();
+        tracing::error!(error = %format!("{error:#}"), "Publishing a click failed; trying again");
+        tokio::select! {
+            _ = self.token.cancelled() => {}
+            _ = tokio::time::sleep(*delay) => {}
+        }
+        *delay = (*delay * 2).min(MAX_RETRY_DELAY);
+        Ok(())
     }
 }
 
 #[async_trait::async_trait()]
 impl ClickAggsRegistrar for FluvioClickAggsRegistrar {
     async fn register(&self, click: ClickStreamItem) -> Result<()> {
-        let record = serde_json::to_vec(&click).unwrap();
+        self.send(serde_json::to_vec(&click)?).await
+    }
 
-        // Add timeout to prevent hanging on Fluvio send operations
-        let send_operation = self.producer.send(RecordKey::NULL, record);
-
-        timeout(Duration::from_secs(FLUVIO_SEND_TIMEOUT_SECS), send_operation)
-            .await
-            .context("Fluvio send operation timed out")?
-            .context("Failed to send record to Fluvio")?;
-
-        if self.token.is_cancelled() {
-            // Also add timeout to flush operation
-            let flush_operation = self.producer.flush();
-            timeout(Duration::from_secs(FLUVIO_SEND_TIMEOUT_SECS), flush_operation)
+    async fn flush(&self) -> Result<()> {
+        let mut delay = RETRY_DELAY;
+        loop {
+            if let Err(e) = timeout(ACK_TIMEOUT, self.producer.flush())
                 .await
-                .context("Fluvio flush operation timed out")??;
+                .context("flushing timed out")
+                .and_then(|flushed| flushed.context("flushing failed"))
+            {
+                self.retry_after(e, &mut delay).await?;
+                continue;
+            }
+            let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+            let mut failed = Vec::new();
+            for (record, output) in pending {
+                let acked = timeout(ACK_TIMEOUT, output.wait()).await;
+                if !matches!(acked, Ok(Ok(_))) {
+                    failed.push(record);
+                }
+            }
+            if failed.is_empty() {
+                return Ok(());
+            }
+            let count = failed.len();
+            if self.token.is_cancelled() {
+                bail!("stopped before {count} clicks were acknowledged");
+            }
+            self.retry_after(anyhow::anyhow!("{count} clicks were not acknowledged"), &mut delay)
+                .await?;
+            for record in failed {
+                self.send(record).await?;
+            }
         }
-
-        Ok(())
     }
 }

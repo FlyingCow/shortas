@@ -5,7 +5,7 @@ COMPOSE := docker compose -f redirect/docker-compose.yml
 
 # Crates in the redirect workspace; everything else lives in the root workspace
 # (api, workers/*, redirect/shortas-common).
-REDIRECT_PKGS := click-router click-router-api click-tracker click-aggregator click-aggregator-api conversion-attributor
+REDIRECT_PKGS := click-router click-router-api click-tracker click-aggregator click-aggregator-api conversion-attributor shortas-stream
 
 # Manifest that owns package $(1)
 manifest_for = $(if $(filter $(1),$(REDIRECT_PKGS)),$(REDIRECT_MANIFEST),$(ROOT_MANIFEST))

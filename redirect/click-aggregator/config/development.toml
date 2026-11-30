@@ -1,10 +1,5 @@
 debug = true
 
-[kafka]
-[kafka.click_stream]
-topic = "click-aggs-local"
-hosts = ["kafka:9092", "kafka:9093"]
-
 [fluvio]
 [fluvio.click_stream]
 topic = "click-aggs-local"
@@ -16,9 +11,6 @@ consumer = "click_aggs"
 url = "http://clickhouse:8123"
 user = "default"
 password = "clickhouse"
-max_rows = 100_000
-period_millis = 100
-period_bias = 0.1
 database = "shortas"
 table = "click_stream"
 

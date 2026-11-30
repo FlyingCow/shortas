@@ -46,7 +46,25 @@ Every backend service is Rust (Salvo / Tokio). The two frontends are React.
 
 **Click Tracker** consumes those events and enriches them with geolocation (MaxMind), parsed user agent, and a Redis-backed session. It publishes the results to `click-aggs-main`.
 
-**Click Aggregator** batch-inserts the enriched events into ClickHouse.
+**Click Aggregator** stores the enriched events in ClickHouse, one INSERT per batch.
+
+### Click delivery
+
+- Click Router never makes a redirect wait for the stream. It queues up to 20,000 clicks per instance while the stream is unavailable, and publishes them in batches of up to 512 KiB.
+- Click Tracker and Click Aggregator read through the shared `shortas-stream` crate. It reads batches of up to 1,000 records or 500 ms, and commits a batch's stream position only after the batch is published (Tracker) or stored (Aggregator).
+  - A failed publish or insert is retried, and the batch is not committed until it succeeds.
+  - A record that can't be read is counted and skipped.
+  - A stream error reconnects from the committed position.
+  - Records the Fluvio stream skips while reading a backlog are read again.
+- On a deploy (SIGTERM), each reader finishes and commits its current batch before exiting, so no click is lost or repeated. A crash can store up to one batch twice per reader, because ClickHouse's views sum clicks as they are inserted.
+- Each process exits when any of its tasks stops, and Docker restarts it.
+
+| Service | Metrics port | Delivery metrics |
+|---|---|---|
+| Click Router | 9092 | `clicks_dropped_total`: clicks dropped because the queue was full |
+| Click Tracker | 9093 (not published locally) | `tracker_clicks_total{outcome="published"\|"ignored"\|"unreadable"}`, `tracker_publish_retries_total`, `tracker_module_errors_total{module}` (listed after the first failure), `tracker_stream_skipped_total`, `tracker_unreadable_total`, `tracker_stream_errors_total` |
+| Click Aggregator | 9090 | `aggregator_clicks_processed_total`, `aggregator_insert_retries_total`, `aggregator_stream_skipped_total`, `aggregator_unreadable_total`, `aggregator_stream_errors_total` |
+| Conversion Attributor | 9095 | `conversion_stream_skipped_total`, `conversion_unreadable_total`, `conversion_stream_errors_total`, with its own metrics |
 
 **Conversion Attributor** consumes the conversion events Click Router publishes to `conversion-stream-main` and stores them in ClickHouse. It attributes each event to the click it names by reading the clicks Click Aggregator stored, and keeps trying for events that arrive before their click. It runs as its own process, so it can crash, restart or be deployed without affecting click aggregation.
 

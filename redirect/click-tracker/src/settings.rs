@@ -21,7 +21,6 @@ pub struct Server {
 #[derive(Debug, Deserialize, Clone)]
 #[allow(unused)]
 pub struct Pipeline {
-    pub channel_capacity: usize,
     pub parallelism: Option<usize>,  // None = auto-detect (CPUs/2)
 }
 
