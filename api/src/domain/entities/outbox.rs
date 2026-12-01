@@ -53,6 +53,8 @@ pub enum OutboxMessageType {
     PublishNotificationEvent,
     /// Send a conversion's current definition to Click Router API.
     PropagateConversion,
+    /// Remove a deleted domain from domain-verifier's ongoing checks.
+    RemoveDomainVerification,
 }
 
 impl OutboxMessageType {
@@ -65,6 +67,7 @@ impl OutboxMessageType {
             OutboxMessageType::DeleteRouteSafetyCheck => "DeleteRouteSafetyCheck",
             OutboxMessageType::PublishNotificationEvent => "PublishNotificationEvent",
             OutboxMessageType::PropagateConversion => "PropagateConversion",
+            OutboxMessageType::RemoveDomainVerification => "RemoveDomainVerification",
         }
     }
 
@@ -73,6 +76,7 @@ impl OutboxMessageType {
             "IndexRoute" => Some(OutboxMessageType::IndexRoute),
             "DeleteRouteIndex" => Some(OutboxMessageType::DeleteRouteIndex),
             "VerifyDomain" => Some(OutboxMessageType::VerifyDomain),
+            "RemoveDomainVerification" => Some(OutboxMessageType::RemoveDomainVerification),
             "CheckRouteSafety" => Some(OutboxMessageType::CheckRouteSafety),
             "DeleteRouteSafetyCheck" => Some(OutboxMessageType::DeleteRouteSafetyCheck),
             "PublishNotificationEvent" => Some(OutboxMessageType::PublishNotificationEvent),
@@ -156,6 +160,18 @@ impl OutboxMessage {
             OutboxMessageType::CheckRouteSafety,
             serde_json::json!({ "route_id": route_id, "url": url }),
         )
+    }
+
+    /// Create a message to remove a deleted domain from domain-verifier.
+    /// Retried until delivered, so a domain-verifier outage cannot leave the
+    /// domain being checked (and blocking its re-registration) for good.
+    pub fn remove_domain_verification(domain_id: Uuid) -> Self {
+        let mut message = Self::new(
+            OutboxMessageType::RemoveDomainVerification,
+            serde_json::json!({ "domain_id": domain_id }),
+        );
+        message.max_retries = i32::MAX;
+        message
     }
 
     /// Create a message to remove a deleted route from ongoing safety verification.
@@ -243,6 +259,20 @@ impl OutboxMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_remove_domain_verification_message() {
+        let id = Uuid::new_v4();
+        let m = OutboxMessage::remove_domain_verification(id);
+        assert_eq!(m.message_type, OutboxMessageType::RemoveDomainVerification);
+        assert_eq!(m.payload["domain_id"], id.to_string());
+        assert_eq!(m.max_retries, i32::MAX);
+        // Stored as text in outbox_messages.message_type.
+        assert_eq!(
+            OutboxMessageType::from_str(m.message_type.as_str()),
+            Some(OutboxMessageType::RemoveDomainVerification)
+        );
+    }
 
     #[test]
     fn test_outbox_message_creation() {

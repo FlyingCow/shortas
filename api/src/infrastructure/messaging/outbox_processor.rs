@@ -135,6 +135,9 @@ impl OutboxProcessor {
                 OutboxMessageType::PropagateConversion => {
                     self.process_propagate_conversion(&message.payload).await
                 }
+                OutboxMessageType::RemoveDomainVerification => {
+                    self.process_remove_domain_verification(&message.payload).await
+                }
             };
 
             match result {
@@ -242,7 +245,7 @@ impl OutboxProcessor {
             .ok_or_else(|| anyhow::anyhow!("Domain not found: {}", domain_id_str))?;
 
         self.domain_verifier_client
-            .register_domain(domain_id_str, &domain.name, &domain.owner_id)
+            .register_domain(&domain)
             .await?;
 
         self.domain_verifier_client
@@ -263,6 +266,18 @@ impl OutboxProcessor {
         self.route_verifier_client.remove_route(route_id).await?;
 
         info!("Removed route {} from route-verifier", route_id);
+        Ok(())
+    }
+
+    /// Remove a deleted domain from domain-verifier.
+    async fn process_remove_domain_verification(&self, payload: &serde_json::Value) -> anyhow::Result<()> {
+        let domain_id = payload["domain_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Missing domain_id"))?;
+
+        self.domain_verifier_client.remove_domain(domain_id).await?;
+
+        info!("Removed domain {} from domain-verifier", domain_id);
         Ok(())
     }
 

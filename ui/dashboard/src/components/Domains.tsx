@@ -611,6 +611,7 @@ const Domains: React.FC = () => {
       'a_record_missing': 'A record not found',
       'aaaa_record_invalid': 'AAAA record points to wrong IP',
       'dns_timeout': 'DNS lookup timed out',
+      'shared_domain': 'Shared domain',
     };
     return reasonMap[reason] || reason;
   };
@@ -730,7 +731,8 @@ const Domains: React.FC = () => {
                   </div>
                 </div>
 
-                {/* DNS Instructions Panel */}
+                {/* DNS Instructions Panel (shared domains need no DNS setup) */}
+                {!domain.isShared && (
                 <div className="dom-dns-panel">
                   <button
                     className="dom-dns-toggle"
@@ -774,19 +776,27 @@ const Domains: React.FC = () => {
                           </div>
                           <div className="dom-dns-record-row">
                             <span className="dom-dns-record-label">Value:</span>
-                            <span className="dom-dns-record-value">{domain.id}</span>
-                            <button
-                              className={`dom-dns-record-copy ${copiedRecord === `txt-value-${domain.id}` ? 'copied' : ''}`}
-                              onClick={() => handleCopyRecord(domain.id, `txt-value-${domain.id}`)}
-                              title="Copy"
-                            >
-                              {copiedRecord === `txt-value-${domain.id}` ? <Check size={12} /> : <Copy size={12} />}
-                            </button>
+                            {domain.txtChallengeValue ? (
+                              <>
+                                <span className="dom-dns-record-value">{domain.txtChallengeValue}</span>
+                                <button
+                                  className={`dom-dns-record-copy ${copiedRecord === `txt-value-${domain.id}` ? 'copied' : ''}`}
+                                  onClick={() => handleCopyRecord(domain.txtChallengeValue!, `txt-value-${domain.id}`)}
+                                  title="Copy"
+                                >
+                                  {copiedRecord === `txt-value-${domain.id}` ? <Check size={12} /> : <Copy size={12} />}
+                                </button>
+                              </>
+                            ) : (
+                              <span className="dom-dns-record-value">
+                                Remove and re-add this domain to get its verification record
+                              </span>
+                            )}
                           </div>
                         </div>
                         <p className="dom-dns-note">
                           <Info size={12} />
-                          This TXT record proves you own the domain.
+                          This TXT record proves you own the domain. It stays the same if you remove and re-add the domain with the same account email.
                         </p>
                       </div>
 
@@ -854,6 +864,7 @@ const Domains: React.FC = () => {
                     </div>
                   )}
                 </div>
+                )}
               </div>
             ))}
           </div>

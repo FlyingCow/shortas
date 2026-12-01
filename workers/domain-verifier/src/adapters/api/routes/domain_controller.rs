@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tracing::info;
 
 use crate::adapters::api::app_state::AppState;
+use crate::core::{register_domain, Registration};
 use crate::adapters::rabbitmq::messages::DomainStateChangedMessage;
 use crate::dto::{
     CreateDomainRequest, DnsConfigResponse, DomainDto, DomainListResponse, ErrorResponse,
@@ -72,9 +73,9 @@ pub async fn list_domains(req: &mut Request, depot: &mut Depot, res: &mut Respon
     summary = "Create a new domain",
     description = "Creates a new domain for verification.",
     responses(
-        (status_code = 201, description = "Domain created successfully", body = DomainDto),
+        (status_code = 200, description = "Known domain re-registered: challenge value and shared flag updated", body = DomainDto),
+        (status_code = 201, description = "Domain created, or a leftover with the same name and owner replaced", body = DomainDto),
         (status_code = 400, description = "Invalid request", body = ErrorResponse),
-        (status_code = 409, description = "Domain already exists", body = ErrorResponse),
         (status_code = 500, description = "Internal server error", body = ErrorResponse)
     )
 )]
@@ -108,29 +109,15 @@ pub async fn create_domain(req: &mut Request, depot: &mut Depot, res: &mut Respo
 
     let app_state = depot.obtain::<Arc<AppState>>().unwrap();
 
-    // Check if domain already exists
-    match app_state
-        .domain_store
-        .get_domain_by_name(&create_req.name.to_lowercase(), &create_req.owner_id)
-        .await
-    {
-        Ok(Some(_)) => {
-            res.status_code(StatusCode::CONFLICT);
-            res.render(Json(ErrorResponse::conflict("Domain with this name already exists")));
-            return;
+    // A known domain with the same name and owner never blocks registration:
+    // see `register_domain`.
+    match register_domain(app_state.domain_store.as_ref(), Domain::from(create_req)).await {
+        Ok(Registration::Refreshed(domain)) => {
+            info!("Domain re-registered: {} ({})", domain.name, domain.id);
+            res.status_code(StatusCode::OK);
+            res.render(Json(DomainDto::from(domain)));
         }
-        Ok(None) => {}
-        Err(e) => {
-            res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-            res.render(Json(ErrorResponse::internal(&e.to_string())));
-            return;
-        }
-    }
-
-    let domain = Domain::from(create_req);
-
-    match app_state.domain_store.store_domain(&domain).await {
-        Ok(_) => {
+        Ok(Registration::Created(domain)) | Ok(Registration::Replaced(domain)) => {
             info!("Domain created: {} ({})", domain.name, domain.id);
             res.status_code(StatusCode::CREATED);
             res.render(Json(DomainDto::from(domain)));

@@ -33,6 +33,7 @@ impl PgDomainRepository {
         let next_check: Option<DateTime<Utc>> = row.try_get("next_verification_check").ok();
         let custom_index: Option<String> = row.try_get("custom_index_url").ok();
         let custom_404: Option<String> = row.try_get("custom_not_found_url").ok();
+        let txt_challenge_value: Option<String> = row.try_get("txt_challenge_value").ok().flatten();
         let created_at: Option<DateTime<Utc>> = row.try_get("created_at").ok();
         let updated_at: Option<DateTime<Utc>> = row.try_get("updated_at").ok();
 
@@ -48,6 +49,7 @@ impl PgDomainRepository {
             custom_index_url: custom_index,
             custom_not_found_url: custom_404,
             dns_config: None,
+            txt_challenge_value,
             created_at,
             updated_at,
         })
@@ -194,8 +196,9 @@ impl DomainRepository for PgDomainRepository {
         sqlx::query(
             r#"
             INSERT INTO route_domains (id, name, owner_id, is_shared, verification_status,
-                verification_reason, custom_index_url, custom_not_found_url, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                verification_reason, custom_index_url, custom_not_found_url, txt_challenge_value,
+                created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             "#,
         )
         .bind(domain.id)
@@ -206,6 +209,7 @@ impl DomainRepository for PgDomainRepository {
         .bind(&domain.verification_reason)
         .bind(&domain.custom_index_url)
         .bind(&domain.custom_not_found_url)
+        .bind(&domain.txt_challenge_value)
         .bind(Utc::now())
         .bind(Utc::now())
         .execute(&mut *tx)
@@ -228,6 +232,8 @@ impl DomainRepository for PgDomainRepository {
     }
 
     async fn update(&self, domain: &RouteDomain) -> Result<RouteDomain> {
+        // txt_challenge_value is deliberately not updated: it is fixed when
+        // the domain is created.
         sqlx::query(
             r#"
             UPDATE route_domains
@@ -360,5 +366,43 @@ impl DomainRepository for PgDomainRepository {
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn round_trips_txt_challenge_value_and_keeps_it_on_update() {
+        let repo = PgDomainRepository::new(test_pool().await);
+        let mut domain = RouteDomain::new(format!("{}.example.com", Uuid::new_v4()), "owner".into());
+        domain.txt_challenge_value = Some("shortas-verify=0123456789abcdef0123456789abcdef".into());
+
+        let created = repo.create(&domain).await.unwrap();
+        assert_eq!(created.txt_challenge_value, domain.txt_challenge_value);
+
+        let mut changed = created.clone();
+        changed.txt_challenge_value = Some("shortas-verify=ffffffffffffffffffffffffffffffff".into());
+        changed.verification_reason = "txt_record_valid".into();
+        let updated = repo.update(&changed).await.unwrap();
+        assert_eq!(updated.txt_challenge_value, domain.txt_challenge_value);
+        assert_eq!(updated.verification_reason, "txt_record_valid");
+
+        repo.delete(created.id).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn domain_without_txt_challenge_value_reads_as_none() {
+        let repo = PgDomainRepository::new(test_pool().await);
+        let domain = RouteDomain::new(format!("{}.example.com", Uuid::new_v4()), "owner".into());
+
+        let created = repo.create(&domain).await.unwrap();
+        assert_eq!(created.txt_challenge_value, None);
+
+        repo.delete(created.id).await.unwrap();
     }
 }

@@ -95,6 +95,7 @@ Each reader continues from the position its consumer committed before, and topic
 ## Before going live
 
 - Replace every `changeme-*` with `openssl rand -hex 24`. A shared secret must have the same value in every node's `.env`.
+- Keep `DOMAIN_TXT_SECRET` (`.env.app`, same on both app nodes) the same across redeploys. Custom domains' TXT records are derived from it, so changing it means users must update DNS when they re-add a domain.
 - Put your own Google Safe Browsing key in `.env.data`'s `GSB_API_KEY`.
 - Cert Bot uses the Let's Encrypt **staging** directory. Once issuance works, set `CERTBOT__ACME__DIRECTORY_URL` on the `cert-bot` container (or change `workers/cert-bot/config/production.toml` and rebuild).
 - Configure real SMTP or SES credentials (`EMAIL_*`, `SMTP_*` in `.env.app`).

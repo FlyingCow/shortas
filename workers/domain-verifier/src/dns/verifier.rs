@@ -1,21 +1,96 @@
 use anyhow::Result;
+use async_trait::async_trait;
 use hickory_resolver::{
     config::{ResolverConfig, ResolverOpts},
-    error::ResolveErrorKind,
+    error::{ResolveError, ResolveErrorKind},
     TokioAsyncResolver,
 };
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use crate::model::{Domain, VerificationReason, VerificationStatus};
 use crate::settings::DnsSettings;
 
-const DEFAULT_DOMAIN: &str = "shortas.space";
+/// Why a DNS lookup returned no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupError {
+    /// The name exists but has no records of the requested type, or does not exist.
+    NoRecords,
+    Timeout,
+    Other(String),
+}
+
+/// The DNS queries verification needs.
+#[async_trait]
+pub trait DnsLookup: Send + Sync {
+    /// TXT records at `name`, each with its strings joined.
+    async fn txt(&self, name: &str) -> Result<Vec<String>, LookupError>;
+    async fn ipv4(&self, name: &str) -> Result<Vec<Ipv4Addr>, LookupError>;
+    async fn ipv6(&self, name: &str) -> Result<Vec<Ipv6Addr>, LookupError>;
+}
+
+/// [`DnsLookup`] backed by the system's resolver configuration.
+pub struct HickoryLookup {
+    resolver: TokioAsyncResolver,
+}
+
+impl HickoryLookup {
+    pub fn new() -> Self {
+        let mut opts = ResolverOpts::default();
+        opts.timeout = Duration::from_secs(5);
+        opts.attempts = 2;
+        Self {
+            resolver: TokioAsyncResolver::tokio(ResolverConfig::default(), opts),
+        }
+    }
+}
+
+impl Default for HickoryLookup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn lookup_error(e: ResolveError) -> LookupError {
+    match e.kind() {
+        ResolveErrorKind::NoRecordsFound { .. } => LookupError::NoRecords,
+        ResolveErrorKind::Timeout => LookupError::Timeout,
+        _ => LookupError::Other(e.to_string()),
+    }
+}
+
+#[async_trait]
+impl DnsLookup for HickoryLookup {
+    async fn txt(&self, name: &str) -> Result<Vec<String>, LookupError> {
+        let response = self.resolver.txt_lookup(name).await.map_err(lookup_error)?;
+        Ok(response
+            .iter()
+            .map(|record| {
+                record
+                    .txt_data()
+                    .iter()
+                    .map(|bytes| String::from_utf8_lossy(bytes).to_string())
+                    .collect()
+            })
+            .collect())
+    }
+
+    async fn ipv4(&self, name: &str) -> Result<Vec<Ipv4Addr>, LookupError> {
+        let response = self.resolver.ipv4_lookup(name).await.map_err(lookup_error)?;
+        Ok(response.iter().map(|a| a.0).collect())
+    }
+
+    async fn ipv6(&self, name: &str) -> Result<Vec<Ipv6Addr>, LookupError> {
+        let response = self.resolver.ipv6_lookup(name).await.map_err(lookup_error)?;
+        Ok(response.iter().map(|aaaa| aaaa.0).collect())
+    }
+}
 
 #[derive(Clone)]
 pub struct DnsVerifier {
-    resolver: TokioAsyncResolver,
+    lookup: Arc<dyn DnsLookup>,
     txt_record_name: String,
     allowed_ipv4: Vec<Ipv4Addr>,
     allowed_ipv6: Vec<Ipv6Addr>,
@@ -27,14 +102,22 @@ pub struct VerificationResult {
     pub reason: VerificationReason,
 }
 
+impl VerificationResult {
+    fn failed(reason: VerificationReason) -> Self {
+        Self {
+            status: VerificationStatus::Failed,
+            reason,
+        }
+    }
+}
+
 impl DnsVerifier {
     pub fn new(settings: &DnsSettings) -> Result<Self> {
-        let mut opts = ResolverOpts::default();
-        opts.timeout = Duration::from_secs(5);
-        opts.attempts = 2;
+        Ok(Self::with_lookup(settings, Arc::new(HickoryLookup::new())))
+    }
 
-        let resolver = TokioAsyncResolver::tokio(ResolverConfig::default(), opts);
-
+    /// Verifier using `lookup` for DNS queries.
+    pub fn with_lookup(settings: &DnsSettings, lookup: Arc<dyn DnsLookup>) -> Self {
         let allowed_ipv4: Vec<Ipv4Addr> = settings
             .allowed_ipv4
             .iter()
@@ -53,49 +136,42 @@ impl DnsVerifier {
             allowed_ipv6.len()
         );
 
-        Ok(Self {
-            resolver,
+        Self {
+            lookup,
             txt_record_name: settings.txt_record_name.clone(),
             allowed_ipv4,
             allowed_ipv6,
-        })
+        }
     }
 
     pub async fn verify(&self, domain: &Domain) -> VerificationResult {
         info!("Verifying domain: {} (id: {})", domain.name, domain.id);
 
-        if DEFAULT_DOMAIN.eq_ignore_ascii_case(domain.name.as_str()) {
+        // Shared domains come only from the administrators' configuration
+        // (the management API sets this flag); they need no DNS proof.
+        if domain.skip_dns_checks {
             return VerificationResult {
                 status: VerificationStatus::Verified,
-                reason: VerificationReason::TxtRecordValid,
+                reason: VerificationReason::SharedDomain,
             };
         }
 
         // Step 1: Check TXT record
-        let txt_result = self.check_txt_record(&domain.name, &domain.id).await;
-        if let Err(reason) = txt_result {
-            return VerificationResult {
-                status: VerificationStatus::Failed,
-                reason,
-            };
+        if let Err(reason) = self
+            .check_txt_record(&domain.name, domain.txt_challenge_value.as_deref())
+            .await
+        {
+            return VerificationResult::failed(reason);
         }
 
         // Step 2: Check A records (required)
-        let a_result = self.check_a_records(&domain.name).await;
-        if let Err(reason) = a_result {
-            return VerificationResult {
-                status: VerificationStatus::Failed,
-                reason,
-            };
+        if let Err(reason) = self.check_a_records(&domain.name).await {
+            return VerificationResult::failed(reason);
         }
 
         // Step 3: Check AAAA records (optional - only fail if present and invalid)
-        let aaaa_result = self.check_aaaa_records(&domain.name).await;
-        if let Err(reason) = aaaa_result {
-            return VerificationResult {
-                status: VerificationStatus::Failed,
-                reason,
-            };
+        if let Err(reason) = self.check_aaaa_records(&domain.name).await {
+            return VerificationResult::failed(reason);
         }
 
         VerificationResult {
@@ -107,26 +183,30 @@ impl DnsVerifier {
     async fn check_txt_record(
         &self,
         domain_name: &str,
-        expected_value: &str,
+        expected_value: Option<&str>,
     ) -> Result<(), VerificationReason> {
+        // Domains registered before challenge values existed have none; they
+        // must be re-added. Never fall back to the domain ID.
+        let Some(expected_value) = expected_value else {
+            warn!("No TXT challenge value stored for domain: {}", domain_name);
+            return Err(VerificationReason::TxtRecordMismatch);
+        };
+
         let txt_domain = format!("{}.{}", self.txt_record_name, domain_name);
         debug!("Checking TXT record: {}", txt_domain);
 
-        match self.resolver.txt_lookup(&txt_domain).await {
-            Ok(response) => {
-                for record in response.iter() {
-                    let txt_data: String = record
-                        .txt_data()
-                        .iter()
-                        .map(|bytes| String::from_utf8_lossy(bytes).to_string())
-                        .collect();
-
+        match self.lookup.txt(&txt_domain).await {
+            Ok(records) => {
+                for txt_data in &records {
                     debug!("Found TXT record: {}", txt_data);
-
                     if txt_data.trim() == expected_value {
                         info!("TXT record valid for domain: {}", domain_name);
                         return Ok(());
                     }
+                }
+                if records.is_empty() {
+                    warn!("TXT record missing for domain: {}", domain_name);
+                    return Err(VerificationReason::TxtRecordMissing);
                 }
                 warn!(
                     "TXT record mismatch for domain {}: expected {}",
@@ -134,29 +214,26 @@ impl DnsVerifier {
                 );
                 Err(VerificationReason::TxtRecordMismatch)
             }
-            Err(e) => match e.kind() {
-                ResolveErrorKind::NoRecordsFound { .. } => {
-                    warn!("TXT record missing for domain: {}", domain_name);
-                    Err(VerificationReason::TxtRecordMissing)
-                }
-                ResolveErrorKind::Timeout => {
-                    warn!("DNS timeout for TXT record: {}", domain_name);
-                    Err(VerificationReason::DnsTimeout)
-                }
-                _ => {
-                    warn!("DNS error for TXT record {}: {}", domain_name, e);
-                    Err(VerificationReason::DnsError(e.to_string()))
-                }
-            },
+            Err(LookupError::NoRecords) => {
+                warn!("TXT record missing for domain: {}", domain_name);
+                Err(VerificationReason::TxtRecordMissing)
+            }
+            Err(LookupError::Timeout) => {
+                warn!("DNS timeout for TXT record: {}", domain_name);
+                Err(VerificationReason::DnsTimeout)
+            }
+            Err(LookupError::Other(e)) => {
+                warn!("DNS error for TXT record {}: {}", domain_name, e);
+                Err(VerificationReason::DnsError(e))
+            }
         }
     }
 
     async fn check_a_records(&self, domain_name: &str) -> Result<(), VerificationReason> {
         debug!("Checking A records for: {}", domain_name);
 
-        match self.resolver.ipv4_lookup(domain_name).await {
-            Ok(response) => {
-                let ips: Vec<Ipv4Addr> = response.iter().map(|a| a.0).collect();
+        match self.lookup.ipv4(domain_name).await {
+            Ok(ips) => {
                 let result = evaluate_records(&ips, &self.allowed_ipv4).map_err(|e| match e {
                     RecordCheck::Missing => VerificationReason::ARecordMissing,
                     RecordCheck::NoMatch => VerificationReason::ARecordInvalid,
@@ -173,20 +250,18 @@ impl DnsVerifier {
                 }
                 result
             }
-            Err(e) => match e.kind() {
-                ResolveErrorKind::NoRecordsFound { .. } => {
-                    warn!("A record missing for domain: {}", domain_name);
-                    Err(VerificationReason::ARecordMissing)
-                }
-                ResolveErrorKind::Timeout => {
-                    warn!("DNS timeout for A record: {}", domain_name);
-                    Err(VerificationReason::DnsTimeout)
-                }
-                _ => {
-                    warn!("DNS error for A record {}: {}", domain_name, e);
-                    Err(VerificationReason::DnsError(e.to_string()))
-                }
-            },
+            Err(LookupError::NoRecords) => {
+                warn!("A record missing for domain: {}", domain_name);
+                Err(VerificationReason::ARecordMissing)
+            }
+            Err(LookupError::Timeout) => {
+                warn!("DNS timeout for A record: {}", domain_name);
+                Err(VerificationReason::DnsTimeout)
+            }
+            Err(LookupError::Other(e)) => {
+                warn!("DNS error for A record {}: {}", domain_name, e);
+                Err(VerificationReason::DnsError(e))
+            }
         }
     }
 
@@ -202,46 +277,38 @@ impl DnsVerifier {
 
         debug!("Checking AAAA records for: {}", domain_name);
 
-        match self.resolver.ipv6_lookup(domain_name).await {
-            Ok(response) => {
-                let ips: Vec<Ipv6Addr> = response.iter().map(|aaaa| aaaa.0).collect();
-
-                // AAAA is optional: no records is fine; if present, at
-                // least one must be one of ours (same rule as A records).
-                match evaluate_records(&ips, &self.allowed_ipv6) {
-                    Ok(()) => {
-                        info!("AAAA records valid for domain: {} ({:?})", domain_name, ips);
-                        Ok(())
-                    }
-                    Err(RecordCheck::Missing) => {
-                        debug!("No AAAA records for domain (OK): {}", domain_name);
-                        Ok(())
-                    }
-                    Err(RecordCheck::NoMatch) => {
-                        warn!(
-                            "Invalid AAAA records for domain {}: none of {:?} in allowed list {:?}",
-                            domain_name, ips, self.allowed_ipv6
-                        );
-                        Err(VerificationReason::AaaaRecordInvalid)
-                    }
+        match self.lookup.ipv6(domain_name).await {
+            // AAAA is optional: no records is fine; if present, at
+            // least one must be one of ours (same rule as A records).
+            Ok(ips) => match evaluate_records(&ips, &self.allowed_ipv6) {
+                Ok(()) => {
+                    info!("AAAA records valid for domain: {} ({:?})", domain_name, ips);
+                    Ok(())
                 }
+                Err(RecordCheck::Missing) => {
+                    debug!("No AAAA records for domain (OK): {}", domain_name);
+                    Ok(())
+                }
+                Err(RecordCheck::NoMatch) => {
+                    warn!(
+                        "Invalid AAAA records for domain {}: none of {:?} in allowed list {:?}",
+                        domain_name, ips, self.allowed_ipv6
+                    );
+                    Err(VerificationReason::AaaaRecordInvalid)
+                }
+            },
+            // No AAAA records is fine
+            Err(LookupError::NoRecords) => {
+                debug!("No AAAA records for domain (OK): {}", domain_name);
+                Ok(())
             }
-            Err(e) => {
-                // No AAAA records is fine
-                match e.kind() {
-                    ResolveErrorKind::NoRecordsFound { .. } => {
-                        debug!("No AAAA records for domain (OK): {}", domain_name);
-                        Ok(())
-                    }
-                    ResolveErrorKind::Timeout => {
-                        warn!("DNS timeout for AAAA record: {}", domain_name);
-                        Err(VerificationReason::DnsTimeout)
-                    }
-                    _ => {
-                        warn!("DNS error for AAAA record {}: {}", domain_name, e);
-                        Err(VerificationReason::DnsError(e.to_string()))
-                    }
-                }
+            Err(LookupError::Timeout) => {
+                warn!("DNS timeout for AAAA record: {}", domain_name);
+                Err(VerificationReason::DnsTimeout)
+            }
+            Err(LookupError::Other(e)) => {
+                warn!("DNS error for AAAA record {}: {}", domain_name, e);
+                Err(VerificationReason::DnsError(e))
             }
         }
     }
@@ -397,13 +464,277 @@ mod tests {
         let settings = dns_settings(vec!["203.0.113.10"], vec![]);
         let verifier = DnsVerifier::new(&settings).unwrap();
 
-        let domain = Domain::new(
-            "d1".into(),
-            "this-domain-definitely-does-not-exist-xyz123.example".into(),
-            "o1".into(),
-        );
+        let domain = Domain {
+            txt_challenge_value: Some("shortas-verify=0123456789abcdef0123456789abcdef".into()),
+            ..Domain::new(
+                "d1".into(),
+                "this-domain-definitely-does-not-exist-xyz123.example".into(),
+                "o1".into(),
+            )
+        };
 
         let result = verifier.verify(&domain).await;
         assert_eq!(result.status, VerificationStatus::Failed);
     }
+
+    // ---- Verification against a fake resolver ----
+
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    const VALUE: &str = "shortas-verify=0123456789abcdef0123456789abcdef";
+    const NAME: &str = "go.example.com";
+    const TXT_NAME: &str = "_shortas-domain-challenge.go.example.com";
+
+    /// Answers configured per name; anything unset is `NoRecords`.
+    #[derive(Default)]
+    struct FakeLookup {
+        txt: HashMap<String, Result<Vec<String>, LookupError>>,
+        ipv4: HashMap<String, Result<Vec<Ipv4Addr>, LookupError>>,
+        ipv6: HashMap<String, Result<Vec<Ipv6Addr>, LookupError>>,
+        queries: Mutex<Vec<String>>,
+    }
+
+    impl FakeLookup {
+        fn txt(mut self, records: &[&str]) -> Self {
+            self.txt.insert(TXT_NAME.into(), Ok(records.iter().map(|r| r.to_string()).collect()));
+            self
+        }
+        fn txt_err(mut self, e: LookupError) -> Self {
+            self.txt.insert(TXT_NAME.into(), Err(e));
+            self
+        }
+        fn a(mut self, ips: &[&str]) -> Self {
+            self.ipv4.insert(NAME.into(), Ok(ips.iter().map(|ip| ip.parse().unwrap()).collect()));
+            self
+        }
+        fn a_err(mut self, e: LookupError) -> Self {
+            self.ipv4.insert(NAME.into(), Err(e));
+            self
+        }
+        fn aaaa(mut self, ips: &[&str]) -> Self {
+            self.ipv6.insert(NAME.into(), Ok(ips.iter().map(|ip| ip.parse().unwrap()).collect()));
+            self
+        }
+    }
+
+    #[async_trait]
+    impl DnsLookup for FakeLookup {
+        async fn txt(&self, name: &str) -> Result<Vec<String>, LookupError> {
+            self.queries.lock().unwrap().push(format!("TXT {name}"));
+            self.txt.get(name).cloned().unwrap_or(Err(LookupError::NoRecords))
+        }
+        async fn ipv4(&self, name: &str) -> Result<Vec<Ipv4Addr>, LookupError> {
+            self.queries.lock().unwrap().push(format!("A {name}"));
+            self.ipv4.get(name).cloned().unwrap_or(Err(LookupError::NoRecords))
+        }
+        async fn ipv6(&self, name: &str) -> Result<Vec<Ipv6Addr>, LookupError> {
+            self.queries.lock().unwrap().push(format!("AAAA {name}"));
+            self.ipv6.get(name).cloned().unwrap_or(Err(LookupError::NoRecords))
+        }
+    }
+
+    /// Our addresses: IPv4 203.0.113.10, and IPv6 2001:db8::10 when `ipv6`.
+    async fn verify_with(lookup: FakeLookup, domain: Domain, ipv6: bool) -> (VerificationResult, Vec<String>) {
+        let lookup = Arc::new(lookup);
+        let settings = dns_settings(vec!["203.0.113.10"], if ipv6 { vec!["2001:db8::10"] } else { vec![] });
+        let verifier = DnsVerifier::with_lookup(&settings, lookup.clone());
+        let result = verifier.verify(&domain).await;
+        let queries = lookup.queries.lock().unwrap().clone();
+        (result, queries)
+    }
+
+    fn user_domain() -> Domain {
+        Domain {
+            txt_challenge_value: Some(VALUE.into()),
+            ..Domain::new("d1".into(), NAME.into(), "o1".into())
+        }
+    }
+
+    fn passing() -> FakeLookup {
+        FakeLookup::default().txt(&[VALUE]).a(&["203.0.113.10"])
+    }
+
+    fn assert_failed(result: &VerificationResult, reason: VerificationReason) {
+        assert_eq!(result.status, VerificationStatus::Failed);
+        assert_eq!(result.reason, reason);
+    }
+
+    // TXT check (stored challenge value)
+
+    #[tokio::test]
+    async fn txt_matching_stored_value_verifies() {
+        let (result, _) = verify_with(passing(), user_domain(), false).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+        assert_eq!(result.reason, VerificationReason::TxtRecordValid);
+    }
+
+    #[tokio::test]
+    async fn txt_with_surrounding_whitespace_matches() {
+        let lookup = FakeLookup::default().txt(&[&format!("  {VALUE} ")]).a(&["203.0.113.10"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+    }
+
+    #[tokio::test]
+    async fn txt_one_match_among_several_records() {
+        let lookup = FakeLookup::default()
+            .txt(&["v=spf1 -all", VALUE, "google-site-verification=x"])
+            .a(&["203.0.113.10"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+    }
+
+    #[tokio::test]
+    async fn txt_mismatch_fails() {
+        let lookup = FakeLookup::default().txt(&["shortas-verify=ffffffffffffffffffffffffffffffff"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_failed(&result, VerificationReason::TxtRecordMismatch);
+    }
+
+    #[tokio::test]
+    async fn txt_missing_record_fails() {
+        let (result, _) = verify_with(FakeLookup::default(), user_domain(), false).await;
+        assert_failed(&result, VerificationReason::TxtRecordMissing);
+    }
+
+    #[tokio::test]
+    async fn txt_domain_id_is_not_accepted() {
+        let lookup = FakeLookup::default().txt(&["d1"]).a(&["203.0.113.10"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_failed(&result, VerificationReason::TxtRecordMismatch);
+    }
+
+    #[tokio::test]
+    async fn txt_without_stored_value_fails_even_if_record_holds_the_id() {
+        let domain = Domain::new("d1".into(), NAME.into(), "o1".into());
+        let lookup = FakeLookup::default().txt(&["d1"]).a(&["203.0.113.10"]);
+        let (result, _) = verify_with(lookup, domain, false).await;
+        assert_failed(&result, VerificationReason::TxtRecordMismatch);
+    }
+
+    #[tokio::test]
+    async fn txt_timeout_and_error() {
+        let (result, _) =
+            verify_with(FakeLookup::default().txt_err(LookupError::Timeout), user_domain(), false).await;
+        assert_failed(&result, VerificationReason::DnsTimeout);
+
+        let (result, _) = verify_with(
+            FakeLookup::default().txt_err(LookupError::Other("servfail".into())),
+            user_domain(),
+            false,
+        )
+        .await;
+        assert_failed(&result, VerificationReason::DnsError("servfail".into()));
+    }
+
+    // Shared domains
+
+    #[tokio::test]
+    async fn shared_domain_verified_without_lookups() {
+        for name in ["shortas.space", "links.example.net"] {
+            let domain = Domain {
+                skip_dns_checks: true,
+                ..Domain::new("s1".into(), name.into(), "__system__".into())
+            };
+            let (result, queries) = verify_with(FakeLookup::default(), domain, true).await;
+            assert_eq!(result.status, VerificationStatus::Verified);
+            assert_eq!(result.reason, VerificationReason::SharedDomain);
+            assert_eq!(result.reason.to_string(), "shared_domain");
+            assert!(queries.is_empty(), "{queries:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn shortas_space_without_flag_is_checked_like_any_domain() {
+        let domain = Domain::new("d1".into(), "shortas.space".into(), "o1".into());
+        let (result, _) = verify_with(FakeLookup::default(), domain, false).await;
+        assert_failed(&result, VerificationReason::TxtRecordMismatch);
+    }
+
+    // A records
+
+    #[tokio::test]
+    async fn a_one_allowed_among_others_passes() {
+        let lookup = FakeLookup::default().txt(&[VALUE]).a(&["198.51.100.1", "203.0.113.10"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+    }
+
+    #[tokio::test]
+    async fn a_missing_fails() {
+        let (result, _) = verify_with(FakeLookup::default().txt(&[VALUE]), user_domain(), false).await;
+        assert_failed(&result, VerificationReason::ARecordMissing);
+    }
+
+    #[tokio::test]
+    async fn a_only_other_addresses_fails() {
+        let lookup = FakeLookup::default().txt(&[VALUE]).a(&["198.51.100.1"]);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_failed(&result, VerificationReason::ARecordInvalid);
+    }
+
+    #[tokio::test]
+    async fn a_timeout_fails() {
+        let lookup = FakeLookup::default().txt(&[VALUE]).a_err(LookupError::Timeout);
+        let (result, _) = verify_with(lookup, user_domain(), false).await;
+        assert_failed(&result, VerificationReason::DnsTimeout);
+    }
+
+    // AAAA records
+
+    #[tokio::test]
+    async fn aaaa_skipped_when_ipv6_not_configured() {
+        let lookup = passing().aaaa(&["2001:db8::99"]);
+        let (result, queries) = verify_with(lookup, user_domain(), false).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+        assert!(!queries.iter().any(|q| q.starts_with("AAAA")), "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn aaaa_none_passes() {
+        let (result, _) = verify_with(passing(), user_domain(), true).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+    }
+
+    #[tokio::test]
+    async fn aaaa_one_allowed_passes() {
+        let lookup = passing().aaaa(&["2001:db8::99", "2001:db8::10"]);
+        let (result, _) = verify_with(lookup, user_domain(), true).await;
+        assert_eq!(result.status, VerificationStatus::Verified);
+    }
+
+    #[tokio::test]
+    async fn aaaa_only_other_addresses_fails() {
+        let lookup = passing().aaaa(&["2001:db8::99"]);
+        let (result, _) = verify_with(lookup, user_domain(), true).await;
+        assert_failed(&result, VerificationReason::AaaaRecordInvalid);
+    }
+
+    // Order
+
+    #[tokio::test]
+    async fn txt_failure_stops_before_address_checks() {
+        let (result, queries) = verify_with(FakeLookup::default().a(&["203.0.113.10"]), user_domain(), true).await;
+        assert_failed(&result, VerificationReason::TxtRecordMissing);
+        assert_eq!(queries, vec![format!("TXT {TXT_NAME}")]);
+    }
+
+    #[tokio::test]
+    async fn a_failure_stops_before_aaaa() {
+        let lookup = FakeLookup::default().txt(&[VALUE]).a(&["198.51.100.1"]);
+        let (result, queries) = verify_with(lookup, user_domain(), true).await;
+        assert_failed(&result, VerificationReason::ARecordInvalid);
+        assert_eq!(queries, vec![format!("TXT {TXT_NAME}"), format!("A {NAME}")]);
+    }
+
+    #[tokio::test]
+    async fn checks_run_in_order_txt_a_aaaa() {
+        let (_, queries) = verify_with(passing(), user_domain(), true).await;
+        assert_eq!(
+            queries,
+            vec![format!("TXT {TXT_NAME}"), format!("A {NAME}"), format!("AAAA {NAME}")]
+        );
+    }
+
 }

@@ -8,6 +8,12 @@ pub struct CreateDomainRequest {
     pub id: String,
     pub name: String,
     pub owner_id: String,
+    /// Value the TXT challenge record must hold. Absent for shared domains.
+    #[serde(default)]
+    pub txt_challenge_value: Option<String>,
+    /// True for shared domains, which are verified without DNS checks.
+    #[serde(default)]
+    pub skip_dns_checks: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -39,7 +45,11 @@ impl From<Domain> for DomainDto {
 
 impl From<CreateDomainRequest> for Domain {
     fn from(req: CreateDomainRequest) -> Self {
-        Domain::new(req.id, req.name.to_lowercase(), req.owner_id)
+        Domain {
+            txt_challenge_value: req.txt_challenge_value,
+            skip_dns_checks: req.skip_dns_checks,
+            ..Domain::new(req.id, req.name.to_lowercase(), req.owner_id)
+        }
     }
 }
 
@@ -121,6 +131,8 @@ mod tests {
             last_check_at: Some(Utc::now()),
             next_check_at: Some(Utc::now()),
             created_at: Utc::now(),
+            txt_challenge_value: None,
+            skip_dns_checks: false,
         }
     }
 
@@ -154,6 +166,8 @@ mod tests {
             last_check_at: None,
             next_check_at: None,
             created_at: Utc::now(),
+            txt_challenge_value: None,
+            skip_dns_checks: false,
         };
 
         let dto = DomainDto::from(domain);
@@ -175,6 +189,8 @@ mod tests {
             last_check_at: Some(Utc::now()),
             next_check_at: Some(Utc::now()),
             created_at: Utc::now(),
+            txt_challenge_value: None,
+            skip_dns_checks: false,
         };
 
         let dto = DomainDto::from(domain);
@@ -189,6 +205,8 @@ mod tests {
             id: "d1".into(),
             name: "Example.COM".into(),
             owner_id: "owner1".into(),
+            txt_challenge_value: Some("shortas-verify=abc".into()),
+            skip_dns_checks: false,
         };
 
         let domain = Domain::from(req);
@@ -201,11 +219,51 @@ mod tests {
     }
 
     #[test]
+    fn test_create_domain_request_carries_challenge_and_skip_flag() {
+        let req: CreateDomainRequest = serde_json::from_value(serde_json::json!({
+            "id": "d1",
+            "name": "shortas.space",
+            "owner_id": "__system__",
+            "skip_dns_checks": true
+        }))
+        .unwrap();
+        let domain = Domain::from(req);
+        assert!(domain.skip_dns_checks);
+        assert_eq!(domain.txt_challenge_value, None);
+
+        let req: CreateDomainRequest = serde_json::from_value(serde_json::json!({
+            "id": "d2",
+            "name": "go.example.com",
+            "owner_id": "u1",
+            "txt_challenge_value": "shortas-verify=0123456789abcdef0123456789abcdef",
+            "skip_dns_checks": false
+        }))
+        .unwrap();
+        let domain = Domain::from(req);
+        assert!(!domain.skip_dns_checks);
+        assert_eq!(
+            domain.txt_challenge_value.as_deref(),
+            Some("shortas-verify=0123456789abcdef0123456789abcdef")
+        );
+    }
+
+    #[test]
+    fn test_create_domain_request_without_new_fields() {
+        let req: CreateDomainRequest =
+            serde_json::from_str(r#"{"id":"d1","name":"example.com","owner_id":"o1"}"#).unwrap();
+        let domain = Domain::from(req);
+        assert_eq!(domain.txt_challenge_value, None);
+        assert!(!domain.skip_dns_checks);
+    }
+
+    #[test]
     fn test_create_domain_request_lowercases_name() {
         let req = CreateDomainRequest {
             id: "d1".into(),
             name: "MY-DOMAIN.ORG".into(),
             owner_id: "o1".into(),
+            txt_challenge_value: None,
+            skip_dns_checks: false,
         };
         let domain = Domain::from(req);
         assert_eq!(domain.name, "my-domain.org");

@@ -28,6 +28,10 @@ struct DomainDocument {
     pub next_check_at: Option<DateTime<Utc>>,
     #[serde(with = "chrono::serde::ts_milliseconds")]
     pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub txt_challenge_value: Option<String>,
+    #[serde(default)]
+    pub skip_dns_checks: bool,
 }
 
 impl From<&Domain> for DomainDocument {
@@ -42,6 +46,8 @@ impl From<&Domain> for DomainDocument {
             last_check_at: domain.last_check_at,
             next_check_at: domain.next_check_at,
             created_at: domain.created_at,
+            txt_challenge_value: domain.txt_challenge_value.clone(),
+            skip_dns_checks: domain.skip_dns_checks,
         }
     }
 }
@@ -57,6 +63,8 @@ impl From<DomainDocument> for Domain {
             last_check_at: doc.last_check_at,
             next_check_at: doc.next_check_at,
             created_at: doc.created_at,
+            txt_challenge_value: doc.txt_challenge_value,
+            skip_dns_checks: doc.skip_dns_checks,
         }
     }
 }
@@ -163,5 +171,37 @@ impl DomainStore for MongodbDomainStore {
         }
 
         Ok(domains)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::bson;
+
+    fn domain() -> Domain {
+        Domain {
+            txt_challenge_value: Some("shortas-verify=0123456789abcdef0123456789abcdef".into()),
+            skip_dns_checks: true,
+            ..Domain::new("d1".into(), "example.com".into(), "o1".into())
+        }
+    }
+
+    #[test]
+    fn document_round_trips_new_fields() {
+        let doc = bson::to_document(&DomainDocument::from(&domain())).unwrap();
+        let read: Domain = bson::from_document::<DomainDocument>(doc).unwrap().into();
+        assert_eq!(read.txt_challenge_value, domain().txt_challenge_value);
+        assert!(read.skip_dns_checks);
+    }
+
+    #[test]
+    fn document_without_new_fields_reads_defaults() {
+        let mut doc = bson::to_document(&DomainDocument::from(&domain())).unwrap();
+        doc.remove("txt_challenge_value");
+        doc.remove("skip_dns_checks");
+        let read: Domain = bson::from_document::<DomainDocument>(doc).unwrap().into();
+        assert_eq!(read.txt_challenge_value, None);
+        assert!(!read.skip_dns_checks);
     }
 }

@@ -8,6 +8,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+use crate::domain::entities::RouteDomain;
 use crate::settings::DomainVerifierSettings;
 
 #[derive(Debug, Clone, Serialize)]
@@ -15,6 +16,24 @@ struct CreateDomainRequest {
     id: String,
     name: String,
     owner_id: String,
+    /// Value the TXT challenge record must hold. `None` for shared domains.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    txt_challenge_value: Option<String>,
+    /// Shared domains (from the administrators' setting; users cannot make a
+    /// domain shared) are verified without DNS checks.
+    skip_dns_checks: bool,
+}
+
+impl From<&RouteDomain> for CreateDomainRequest {
+    fn from(domain: &RouteDomain) -> Self {
+        Self {
+            id: domain.id.to_string(),
+            name: domain.name.clone(),
+            owner_id: domain.owner_id.clone(),
+            txt_challenge_value: domain.txt_challenge_value.clone(),
+            skip_dns_checks: domain.is_shared,
+        }
+    }
 }
 
 /// DNS records a custom domain must have, as configured on domain-verifier
@@ -52,17 +71,28 @@ impl DomainVerifierClient {
     /// Register a domain for ongoing DNS verification. Idempotent: domain-verifier
     /// keys the conflict check on (name, owner_id), so calling this again for a
     /// domain it already knows about is a no-op, not an error.
-    pub async fn register_domain(&self, id: &str, name: &str, owner_id: &str) -> anyhow::Result<()> {
+    pub async fn register_domain(&self, domain: &RouteDomain) -> anyhow::Result<()> {
         let url = format!("{}/v1/domains", self.base_url);
-        let body = CreateDomainRequest {
-            id: id.to_string(),
-            name: name.to_string(),
-            owner_id: owner_id.to_string(),
-        };
+        let body = CreateDomainRequest::from(domain);
 
         let response = self.client.post(&url).json(&body).send().await?;
 
         if !response.status().is_success() && response.status() != StatusCode::CONFLICT {
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            anyhow::bail!("Domain Verifier API error: {} - {}", status, text);
+        }
+
+        Ok(())
+    }
+
+    /// Stop verifying a domain. A domain domain-verifier doesn't know is
+    /// already removed, so 404 counts as success.
+    pub async fn remove_domain(&self, id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/domains/{}", self.base_url, id);
+        let response = self.client.delete(&url).send().await?;
+
+        if !response.status().is_success() && response.status() != StatusCode::NOT_FOUND {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
             anyhow::bail!("Domain Verifier API error: {} - {}", status, text);
@@ -105,11 +135,15 @@ impl DomainVerifierClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    fn domain() -> RouteDomain {
+        RouteDomain::new("example.com".into(), "owner-1".into())
+    }
+
     fn test_client(base_url: String) -> DomainVerifierClient {
-        DomainVerifierClient::new(&DomainVerifierSettings { base_url, timeout_ms: 5000 }).unwrap()
+        DomainVerifierClient::new(&DomainVerifierSettings { base_url, timeout_ms: 5000, txt_secret: String::new() }).unwrap()
     }
 
     #[tokio::test]
@@ -123,7 +157,49 @@ mod tests {
             .await;
 
         let client = test_client(server.uri());
-        client.register_domain("d1", "example.com", "owner-1").await.unwrap();
+        client.register_domain(&domain()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_register_user_domain_sends_challenge_value() {
+        let mut d = domain();
+        d.txt_challenge_value = Some("shortas-verify=0123456789abcdef0123456789abcdef".into());
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/domains"))
+            .and(body_json(serde_json::json!({
+                "id": d.id.to_string(),
+                "name": "example.com",
+                "owner_id": "owner-1",
+                "txt_challenge_value": "shortas-verify=0123456789abcdef0123456789abcdef",
+                "skip_dns_checks": false
+            })))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        test_client(server.uri()).register_domain(&d).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_register_shared_domain_skips_dns_checks() {
+        let d = RouteDomain { is_shared: true, ..RouteDomain::new("shortas.space".into(), "__system__".into()) };
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/domains"))
+            .and(body_json(serde_json::json!({
+                "id": d.id.to_string(),
+                "name": "shortas.space",
+                "owner_id": "__system__",
+                "skip_dns_checks": true
+            })))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        test_client(server.uri()).register_domain(&d).await.unwrap();
     }
 
     #[tokio::test]
@@ -136,7 +212,7 @@ mod tests {
             .await;
 
         let client = test_client(server.uri());
-        let result = client.register_domain("d1", "example.com", "owner-1").await;
+        let result = client.register_domain(&domain()).await;
         assert!(result.is_ok());
     }
 
@@ -149,7 +225,43 @@ mod tests {
             .await;
 
         let client = test_client(server.uri());
-        let err = client.register_domain("d1", "example.com", "owner-1").await.unwrap_err();
+        let err = client.register_domain(&domain()).await.unwrap_err();
+        assert!(err.to_string().contains("500"));
+    }
+
+    #[tokio::test]
+    async fn test_remove_domain_success() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/v1/domains/d1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        test_client(server.uri()).remove_domain("d1").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_remove_domain_treats_404_as_success() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        test_client(server.uri()).remove_domain("unknown").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_remove_domain_errors_on_other_failure() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let err = test_client(server.uri()).remove_domain("d1").await.unwrap_err();
         assert!(err.to_string().contains("500"));
     }
 

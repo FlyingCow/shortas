@@ -2,6 +2,7 @@
 
 use tracing::{debug, info, warn};
 
+use crate::application::services::domain_challenge::normalize_domain_name;
 use crate::domain::entities::{DomainVerificationStatus, OutboxMessage, Result, RouteDomain};
 use crate::domain::traits::{DomainRepository, OutboxRepository};
 
@@ -13,7 +14,9 @@ const SYSTEM_OWNER_ID: &str = "__system__";
 /// Cert Bot issue their certificates. That message is retried until
 /// domain-verifier is available, and not queued twice.
 ///
-/// A name already used by a domain that isn't shared is left alone.
+/// A name already used by a domain that isn't shared is left alone. Names are
+/// normalized like user-added ones, and shared domains get no TXT challenge
+/// value: domain-verifier marks them verified without DNS checks.
 pub async fn seed_shared_domains(
     domains: &dyn DomainRepository,
     outbox: &dyn OutboxRepository,
@@ -25,8 +28,12 @@ pub async fn seed_shared_domains(
     }
     info!("Seeding shared domains: {:?}", names);
 
-    for name in names {
-        let domain = match domains.get_by_name(name).await? {
+    for name in names.iter().map(|n| normalize_domain_name(n)) {
+        if name.is_empty() {
+            warn!("Skipping empty shared domain name");
+            continue;
+        }
+        let domain = match domains.get_by_name(&name).await? {
             Some(existing) if !existing.is_shared => {
                 warn!("Domain '{}' exists but is not marked as shared. Skipping.", existing.name);
                 continue;
@@ -41,6 +48,7 @@ pub async fn seed_shared_domains(
                         is_shared: true,
                         verification_status: DomainVerificationStatus::Verified,
                         verification_reason: "shared_domain".into(),
+                        txt_challenge_value: None,
                         ..RouteDomain::new(name.clone(), SYSTEM_OWNER_ID.into())
                     })
                     .await?;
@@ -126,6 +134,23 @@ mod tests {
         let (created, queued) = seed(vec![taken], &["shortas.space"]).await;
         assert!(created.is_empty());
         assert!(queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn normalizes_configured_names() {
+        let (created, queued) = seed(vec![], &["Shortas.Space."]).await;
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].name, "shortas.space");
+        assert_eq!(created[0].txt_challenge_value, None);
+        assert_eq!(queued, vec![created[0].id]);
+    }
+
+    #[tokio::test]
+    async fn finds_existing_domain_by_normalized_name() {
+        let existing = shared("shortas.space");
+        let (created, queued) = seed(vec![existing.clone()], &["shortas.space."]).await;
+        assert!(created.is_empty());
+        assert_eq!(queued, vec![existing.id]);
     }
 
     #[tokio::test]

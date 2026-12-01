@@ -156,6 +156,11 @@ impl Default for RouteVerifierSettings {
 pub struct DomainVerifierSettings {
     pub base_url: String,
     pub timeout_ms: u64,
+    /// Key for the TXT challenge value of custom domains. Required, and must
+    /// stay the same across deployments: changing it changes the value for
+    /// every domain added afterwards.
+    #[serde(default)]
+    pub txt_secret: String,
 }
 
 impl Default for DomainVerifierSettings {
@@ -163,6 +168,7 @@ impl Default for DomainVerifierSettings {
         Self {
             base_url: "http://localhost:5830".to_string(),
             timeout_ms: 5000,
+            txt_secret: String::new(),
         }
     }
 }
@@ -378,7 +384,19 @@ impl Settings {
             .add_source(Environment::with_prefix("APP").separator("__"))
             .build()?;
 
-        s.try_deserialize()
+        let settings: Self = s.try_deserialize()?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    /// Reject settings the service cannot run with.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.domain_verifier.txt_secret.trim().is_empty() {
+            return Err(ConfigError::Message(
+                "domain_verifier.txt_secret is required (set APP__DOMAIN_VERIFIER__TXT_SECRET)".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Load settings with default run mode and config path.
@@ -404,5 +422,38 @@ impl Default for Settings {
             shared_domains: SharedDomainsSettings::default(),
             email: EmailSettings::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_rejects_empty_txt_secret() {
+        let settings = Settings::default();
+        let err = settings.validate().unwrap_err();
+        assert!(err.to_string().contains("txt_secret"));
+    }
+
+    #[test]
+    fn validate_rejects_blank_txt_secret() {
+        let mut settings = Settings::default();
+        settings.domain_verifier.txt_secret = "   ".into();
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn validate_accepts_txt_secret() {
+        let mut settings = Settings::default();
+        settings.domain_verifier.txt_secret = "secret".into();
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn development_config_has_txt_secret() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config");
+        let settings = Settings::new(Some("development"), Some(path)).expect("development config loads");
+        assert!(!settings.domain_verifier.txt_secret.is_empty());
     }
 }

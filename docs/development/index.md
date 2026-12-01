@@ -71,6 +71,8 @@ Start the full stack (see [Getting Started](/getting-started/)), stop the contai
 3. `config/local.toml` (optional, not committed)
 4. Environment variables such as `APP__DATABASE__HOST=localhost`. Cert Bot uses the `CERTBOT__` prefix instead.
 
+The Management API refuses to start without `domain_verifier.txt_secret`, which keys custom domains' TXT challenge values. `config/development.toml` sets a development value; hosted deployments set `APP__DOMAIN_VERIFIER__TXT_SECRET` and must keep it the same across redeploys.
+
 `make up` / `make down` / `make logs` start and stop only the redirect stack (`redirect/docker-compose.yml`).
 
 ## Notification templates

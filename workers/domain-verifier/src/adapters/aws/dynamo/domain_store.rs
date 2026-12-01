@@ -56,6 +56,13 @@ impl DynamoDomainStore {
             AttributeValue::N(domain.created_at.timestamp_millis().to_string()),
         );
         // GSI for owner_id lookups
+        if let Some(value) = &domain.txt_challenge_value {
+            item.insert("txt_challenge_value".to_string(), AttributeValue::S(value.clone()));
+        }
+        item.insert(
+            "skip_dns_checks".to_string(),
+            AttributeValue::Bool(domain.skip_dns_checks),
+        );
         item.insert(
             "owner_name".to_string(),
             AttributeValue::S(format!("{}#{}", domain.owner_id, domain.name.to_lowercase())),
@@ -119,6 +126,17 @@ impl DynamoDomainStore {
             .and_then(|ts| DateTime::from_timestamp_millis(ts))
             .unwrap_or_else(Utc::now);
 
+        let txt_challenge_value = item
+            .get("txt_challenge_value")
+            .and_then(|v| v.as_s().ok())
+            .cloned();
+
+        let skip_dns_checks = item
+            .get("skip_dns_checks")
+            .and_then(|v| v.as_bool().ok())
+            .copied()
+            .unwrap_or(false);
+
         Ok(Domain {
             id,
             name,
@@ -128,6 +146,8 @@ impl DynamoDomainStore {
             last_check_at,
             next_check_at,
             created_at,
+            txt_challenge_value,
+            skip_dns_checks,
         })
     }
 }
@@ -322,5 +342,36 @@ impl DomainStore for DynamoDomainStore {
 
         domains.truncate(limit);
         Ok(domains)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn domain() -> Domain {
+        Domain {
+            txt_challenge_value: Some("shortas-verify=0123456789abcdef0123456789abcdef".into()),
+            skip_dns_checks: true,
+            ..Domain::new("d1".into(), "example.com".into(), "o1".into())
+        }
+    }
+
+    #[test]
+    fn item_round_trips_new_fields() {
+        let item = DynamoDomainStore::domain_to_item(&domain());
+        let read = DynamoDomainStore::item_to_domain(&item).unwrap();
+        assert_eq!(read.txt_challenge_value, domain().txt_challenge_value);
+        assert!(read.skip_dns_checks);
+    }
+
+    #[test]
+    fn item_without_new_fields_reads_defaults() {
+        let mut item = DynamoDomainStore::domain_to_item(&domain());
+        item.remove("txt_challenge_value");
+        item.remove("skip_dns_checks");
+        let read = DynamoDomainStore::item_to_domain(&item).unwrap();
+        assert_eq!(read.txt_challenge_value, None);
+        assert!(!read.skip_dns_checks);
     }
 }

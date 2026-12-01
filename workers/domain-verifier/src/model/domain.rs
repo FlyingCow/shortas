@@ -32,6 +32,8 @@ pub enum VerificationReason {
     ARecordInvalid,
     ARecordMissing,
     AaaaRecordInvalid,
+    /// A shared domain, verified without DNS checks.
+    SharedDomain,
     DnsTimeout,
     #[serde(rename = "dns_error")]
     DnsError(String),
@@ -48,6 +50,7 @@ impl std::fmt::Display for VerificationReason {
             VerificationReason::ARecordInvalid => write!(f, "a_record_invalid"),
             VerificationReason::ARecordMissing => write!(f, "a_record_missing"),
             VerificationReason::AaaaRecordInvalid => write!(f, "aaaa_record_invalid"),
+            VerificationReason::SharedDomain => write!(f, "shared_domain"),
             VerificationReason::DnsTimeout => write!(f, "dns_timeout"),
             VerificationReason::DnsError(msg) => write!(f, "dns_error: {}", msg),
         }
@@ -67,6 +70,14 @@ pub struct Domain {
     pub next_check_at: Option<DateTime<Utc>>,
     #[serde(with = "chrono::serde::ts_milliseconds")]
     pub created_at: DateTime<Utc>,
+    /// Value the TXT challenge record must hold, computed by the management
+    /// API when the domain was created. `None` for shared domains and for
+    /// domains registered before it existed (those fail the TXT check).
+    #[serde(default)]
+    pub txt_challenge_value: Option<String>,
+    /// Shared domains, set by administrators, are verified without DNS checks.
+    #[serde(default)]
+    pub skip_dns_checks: bool,
 }
 
 impl Domain {
@@ -80,6 +91,8 @@ impl Domain {
             last_check_at: None,
             next_check_at: Some(Utc::now()),
             created_at: Utc::now(),
+            txt_challenge_value: None,
+            skip_dns_checks: false,
         }
     }
 }
