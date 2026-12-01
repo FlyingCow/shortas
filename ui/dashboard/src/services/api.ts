@@ -391,6 +391,8 @@ export interface DomainDto {
   lastVerificationCheck?: string;
   nextVerificationCheck?: string;
   isShared?: boolean;
+  /** Value for the domain's TXT challenge record; absent for shared domains. */
+  txtChallengeValue?: string;
 }
 
 export interface DnsConfigDto {

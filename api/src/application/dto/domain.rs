@@ -24,6 +24,10 @@ pub struct DomainDto {
     pub custom_index_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_not_found_url: Option<String>,
+    /// Value the owner must publish in the domain's TXT challenge record.
+    /// Absent for shared domains and domains added before it existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub txt_challenge_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
 }
@@ -41,6 +45,7 @@ impl DomainDto {
             next_verification_check: domain.next_verification_check.map(|dt| dt.to_rfc3339()),
             custom_index_url: domain.custom_index_url,
             custom_not_found_url: domain.custom_not_found_url,
+            txt_challenge_value: domain.txt_challenge_value,
             created_at: domain.created_at.map(|dt| dt.to_rfc3339()),
         }
     }
@@ -74,11 +79,13 @@ pub struct DomainAttentionDto {
 }
 
 /// Domain creation request DTO.
+///
+/// There is no `is_shared`: shared domains come only from the administrators'
+/// `shared_domains` setting. A request that still sends it is accepted and the
+/// field ignored, so the domain is created unshared.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateDomainDto {
     pub name: String,
-    #[serde(default)]
-    pub is_shared: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_index_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,7 +95,6 @@ pub struct CreateDomainDto {
 impl CreateDomainDto {
     pub fn to_entity(self, owner_id: &str) -> RouteDomain {
         let mut domain = RouteDomain::new(self.name, owner_id.to_string());
-        domain.is_shared = self.is_shared;
         domain.custom_index_url = self.custom_index_url;
         domain.custom_not_found_url = self.custom_not_found_url;
         domain
@@ -96,10 +102,10 @@ impl CreateDomainDto {
 }
 
 /// Domain update request DTO.
+///
+/// Sharing cannot be changed here; see `CreateDomainDto`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateDomainDto {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_shared: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_index_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,9 +114,6 @@ pub struct UpdateDomainDto {
 
 impl UpdateDomainDto {
     pub fn apply_to(self, mut domain: RouteDomain) -> RouteDomain {
-        if let Some(is_shared) = self.is_shared {
-            domain.is_shared = is_shared;
-        }
         if let Some(url) = self.custom_index_url {
             domain.custom_index_url = Some(url);
         }
@@ -212,6 +215,50 @@ impl PaginatedDomainsDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_ignores_is_shared() {
+        let dto: CreateDomainDto =
+            serde_json::from_str(r#"{"name":"bank.example","is_shared":true,"isShared":true}"#).unwrap();
+        let domain = dto.to_entity("user-1");
+        assert!(!domain.is_shared);
+        assert_eq!(domain.owner_id, "user-1");
+    }
+
+    #[test]
+    fn update_ignores_is_shared() {
+        let domain = RouteDomain::new("bank.example".into(), "user-1".into());
+        let dto: UpdateDomainDto =
+            serde_json::from_str(r#"{"is_shared":true,"isShared":true}"#).unwrap();
+        assert!(!dto.apply_to(domain).is_shared);
+    }
+
+    #[test]
+    fn domain_dto_exposes_txt_challenge_value() {
+        let mut domain = RouteDomain::new("example.com".into(), "owner-1".into());
+        domain.txt_challenge_value = Some("shortas-verify=0123456789abcdef0123456789abcdef".into());
+        let json = serde_json::to_value(DomainDto::from_entity(domain)).unwrap();
+        assert_eq!(json["txtChallengeValue"], "shortas-verify=0123456789abcdef0123456789abcdef");
+    }
+
+    #[test]
+    fn domain_dto_omits_missing_txt_challenge_value() {
+        let domain = RouteDomain::new("example.com".into(), "owner-1".into());
+        let json = serde_json::to_value(DomainDto::from_entity(domain)).unwrap();
+        assert!(json.get("txtChallengeValue").is_none());
+    }
+
+    #[test]
+    fn domain_dto_schema_includes_txt_challenge_value() {
+        let mut components = salvo::oapi::Components::new();
+        let schema = <DomainDto as ToSchema>::to_schema(&mut components);
+        let text = format!(
+            "{}{}",
+            serde_json::to_string(&schema).unwrap(),
+            serde_json::to_string(&components).unwrap()
+        );
+        assert!(text.contains("txtChallengeValue"), "schema: {text}");
+    }
 
     #[test]
     fn test_update_custom_pages_dto_deserializes_camel_case_body() {

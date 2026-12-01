@@ -2,6 +2,8 @@
 
 pub mod conversion_service;
 pub mod coverage_sync;
+pub mod custom_domains;
+pub mod domain_challenge;
 pub mod route_service;
 pub mod shared_domains;
 

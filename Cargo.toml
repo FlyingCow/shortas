@@ -73,6 +73,8 @@ tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Security
 jsonwebtoken = "9.3.0"
 sha2 = "0.10.8"
+hmac = "0.12.1"
+hex = "0.4.3"
 
 # Email
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }

@@ -26,6 +26,49 @@ pub trait DomainStore: DynClone {
 
 clone_trait_object!(DomainStore);
 
+/// What [`register_domain`] did.
+#[derive(Debug, Clone)]
+pub enum Registration {
+    /// No domain with this name and owner was known.
+    Created(Domain),
+    /// The same domain was registered again: its challenge value and shared
+    /// flag were updated, its status kept, and a check scheduled now.
+    Refreshed(Domain),
+    /// A different domain with this name and owner was known (left over from
+    /// an earlier removal) and has been replaced by this one.
+    Replaced(Domain),
+}
+
+/// Register `domain` for verification. A known domain with the same name and
+/// owner never blocks registration: the same ID is refreshed, a different ID
+/// replaced, so a re-added domain is always checked under its new identity.
+pub async fn register_domain<S>(store: &S, domain: Domain) -> Result<Registration>
+where
+    S: DomainStore + Sync + ?Sized,
+{
+    match store.get_domain_by_name(&domain.name, &domain.owner_id).await? {
+        None => {
+            store.store_domain(&domain).await?;
+            Ok(Registration::Created(domain))
+        }
+        Some(existing) if existing.id == domain.id => {
+            let refreshed = Domain {
+                txt_challenge_value: domain.txt_challenge_value,
+                skip_dns_checks: domain.skip_dns_checks,
+                next_check_at: Some(Utc::now()),
+                ..existing
+            };
+            store.update_domain(&refreshed).await?;
+            Ok(Registration::Refreshed(refreshed))
+        }
+        Some(existing) => {
+            store.delete_domain(&existing.id).await?;
+            store.store_domain(&domain).await?;
+            Ok(Registration::Replaced(domain))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +156,22 @@ mod tests {
             domains.truncate(limit);
             Ok(domains)
         }
+    }
+
+    #[tokio::test]
+    async fn test_store_keeps_challenge_value_and_skip_flag() {
+        let store = InMemoryDomainStore::default();
+        let domain = Domain {
+            txt_challenge_value: Some("shortas-verify=0123456789abcdef0123456789abcdef".into()),
+            skip_dns_checks: true,
+            ..Domain::new("d1".into(), "example.com".into(), "o1".into())
+        };
+
+        store.store_domain(&domain).await.unwrap();
+
+        let retrieved = store.get_domain("d1").await.unwrap().unwrap();
+        assert_eq!(retrieved.txt_challenge_value, domain.txt_challenge_value);
+        assert!(retrieved.skip_dns_checks);
     }
 
     #[tokio::test]
@@ -292,5 +351,72 @@ mod tests {
         let store = InMemoryDomainStore::default();
         let boxed: Box<dyn DomainStore> = Box::new(store);
         let _cloned = boxed.clone();
+    }
+
+    // ---- register_domain ----
+
+    fn registration(id: &str, value: Option<&str>, skip: bool) -> Domain {
+        Domain {
+            txt_challenge_value: value.map(String::from),
+            skip_dns_checks: skip,
+            ..Domain::new(id.into(), "go.example.com".into(), "o1".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn register_new_domain_creates_it() {
+        let store = InMemoryDomainStore::default();
+        let result = register_domain(&store, registration("d1", Some("v1"), false)).await.unwrap();
+        assert!(matches!(result, Registration::Created(_)));
+        assert_eq!(store.get_domain("d1").await.unwrap().unwrap().txt_challenge_value.as_deref(), Some("v1"));
+    }
+
+    #[tokio::test]
+    async fn register_same_id_refreshes_value_and_flag_and_keeps_status() {
+        let store = InMemoryDomainStore::default();
+        let mut existing = registration("d1", None, false);
+        existing.status = VerificationStatus::Verified;
+        existing.verification_reason = VerificationReason::TxtRecordValid;
+        existing.next_check_at = Some(Utc::now() + chrono::Duration::hours(1));
+        store.store_domain(&existing).await.unwrap();
+
+        let before = Utc::now();
+        let result = register_domain(&store, registration("d1", Some("v1"), true)).await.unwrap();
+        assert!(matches!(result, Registration::Refreshed(_)));
+
+        let stored = store.get_domain("d1").await.unwrap().unwrap();
+        assert_eq!(stored.txt_challenge_value.as_deref(), Some("v1"));
+        assert!(stored.skip_dns_checks);
+        assert_eq!(stored.status, VerificationStatus::Verified);
+        assert_eq!(stored.verification_reason, VerificationReason::TxtRecordValid);
+        assert!(stored.next_check_at.unwrap() <= Utc::now() && stored.next_check_at.unwrap() >= before);
+    }
+
+    #[tokio::test]
+    async fn register_different_id_replaces_leftover() {
+        let store = InMemoryDomainStore::default();
+        let mut leftover = registration("old", Some("v1"), false);
+        leftover.status = VerificationStatus::Verified;
+        store.store_domain(&leftover).await.unwrap();
+
+        let result = register_domain(&store, registration("new", Some("v1"), false)).await.unwrap();
+        assert!(matches!(result, Registration::Replaced(_)));
+
+        assert!(store.get_domain("old").await.unwrap().is_none());
+        let stored = store.get_domain("new").await.unwrap().unwrap();
+        assert_eq!(stored.status, VerificationStatus::Pending);
+        assert_eq!(stored.txt_challenge_value.as_deref(), Some("v1"));
+    }
+
+    #[tokio::test]
+    async fn register_same_name_other_owner_is_separate() {
+        let store = InMemoryDomainStore::default();
+        store.store_domain(&registration("d1", Some("v1"), false)).await.unwrap();
+        let other = Domain { owner_id: "o2".into(), ..registration("d2", Some("v2"), false) };
+
+        let result = register_domain(&store, other).await.unwrap();
+        assert!(matches!(result, Registration::Created(_)));
+        assert!(store.get_domain("d1").await.unwrap().is_some());
+        assert!(store.get_domain("d2").await.unwrap().is_some());
     }
 }

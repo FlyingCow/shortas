@@ -26,6 +26,9 @@ timeout_ms = 5000
 [domain_verifier]
 base_url = "http://shortas-domain-verifier:5830"
 timeout_ms = 5000
+# Development only. Hosted deployments set APP__DOMAIN_VERIFIER__TXT_SECRET
+# and must keep it the same across deploys.
+txt_secret = "dev-only-domain-txt-secret"
 
 [click_aggregator]
 base_url = "http://shortas-click-aggregator-api:5820"

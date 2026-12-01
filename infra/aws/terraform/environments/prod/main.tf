@@ -492,6 +492,7 @@ module "ecs" {
         { name = "APP__DATABASE__PASSWORD", valueFrom = "${module.rds.secret_arn}:password::" },
         { name = "APP__DATABASE__DATABASE", valueFrom = "${module.rds.secret_arn}:dbname::" },
         { name = "APP__RABBITMQ__URL", valueFrom = "${module.amazon_mq.secret_arn}:amqp_uri::" },
+        { name = "APP__DOMAIN_VERIFIER__TXT_SECRET", valueFrom = "${module.secrets.api_secret_arn}:domain_txt_secret::" },
       ]
     },
     {

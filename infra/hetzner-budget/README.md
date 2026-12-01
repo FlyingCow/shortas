@@ -112,6 +112,8 @@ nano .env
 
 Replace every `changeme-*` with output from `openssl rand -hex 24`. Then fill in the hostnames, `PRIMARY_IP`, `SHORTLINK_IP`, `DOMAIN_ALLOWED_IPV4`, SMTP settings, `ACME_ACCOUNT_EMAIL` and your own `GSB_API_KEY`. Keep `IMAGE_TAG=latest`.
 
+`DOMAIN_TXT_SECRET` must stay the same across redeploys, including ones that start from empty databases. The TXT record a custom domain needs is derived from it, the domain name and the owner's email, so with the same secret a re-added domain keeps its record and DNS needs no change. Generate it once and keep it with your other secrets.
+
 ## 9. Launch
 
 ```bash

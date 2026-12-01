@@ -47,6 +47,11 @@ infra/aws/scripts/deploy-services.sh dev
 These apply to every target:
 
 - **Certificates**: Cert Bot defaults to the Let's Encrypt *staging* directory. Once issuance works, switch to production with `CERTBOT__ACME__DIRECTORY_URL` (or `directory_url` in `workers/cert-bot/config/production.toml`).
+- **Domain TXT secret**: custom domains' TXT challenge values are derived from the domain name, the owner's email and this secret, so it must stay the same across redeploys, including ones that start from empty databases. Change it and every domain added afterwards needs a new TXT record. The Management API refuses to start without it.
+  - Hetzner (both tiers): generate it once, `echo "DOMAIN_TXT_SECRET=$(openssl rand -hex 24)" >> .env`, and keep that file. On the HA tier use the same value on both app nodes.
+  - AWS: Terraform generates it in the `shortas/<env>/api` secret. Don't taint or replace `random_password.domain_txt_secret`.
+  - Local: `api/config/development.toml` sets a development value; nothing to do.
+- **Verified email for custom domains**: anyone who signs up with another person's email gets that person's TXT value, and can claim a domain they removed while its TXT record is still in DNS. Before opening sign-up to others, require a verified email to add a domain (the `email_verified` token claim) or enable email verification in Keycloak.
 - **Email**: configure real SMTP or SES credentials. MailHog exists only in the local stack.
 - **Safe Browsing**: use your own Google Safe Browsing API key.
 - **Notification templates**: the deploy syncs `workers/notification-templates/` to object storage. On AWS, `deploy-services.sh` does this whenever `notification-worker` is deployed.

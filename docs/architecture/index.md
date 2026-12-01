@@ -83,6 +83,16 @@ Workers talk to each other through RabbitMQ events such as `domain.state.changed
                 Click Router loads it on the TLS handshake (cached)
 ```
 
+### Domain verification
+
+A custom domain is verified when it has a TXT record at `_shortas-domain-challenge.<domain>` holding its challenge value, and an A record (and AAAA, if IPv6 is configured) pointing at one of the service's addresses. Domain Verifier rechecks these regularly and publishes every result on `domain.state.changed`.
+
+The Management API computes the challenge value once, when the domain is added: `shortas-verify=` followed by 32 hex characters of HMAC-SHA256 over `<domain>:<owner email>`, keyed with `domain_verifier.txt_secret` (`APP__DOMAIN_VERIFIER__TXT_SECRET`). It stores the value with the domain, sends it to Domain Verifier when it registers the domain, and the dashboard shows it. The email itself is not stored. Because the value depends on the name and email rather than on IDs, removing and re-adding a domain, or redeploying with empty databases, gives the same record as long as the secret stays the same.
+
+Shared domains, offered to users without a custom domain, come only from the Management API's `shared_domains.names` setting; users cannot make a domain shared. They are created at startup, have no challenge value, and Domain Verifier marks them verified (reason `shared_domain`) without DNS checks, so Cert Bot issues their certificates.
+
+### TLS
+
 Click Router terminates TLS itself. It looks up the certificate for the requested server name and keeps it in a cache, so most handshakes need no network call. Names without a usable certificate get a fallback: the files in `tls.fallback_cert_path` and `tls.fallback_key_path`, or a self-signed certificate generated at startup when neither is set.
 
 Click Router API announces stored, replaced and deleted certificates on the RabbitMQ exchange `cache.invalidation.certificates`, and routers drop their cached copy. Set `tls.sni_enabled = false` to serve only the fallback.

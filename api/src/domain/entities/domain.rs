@@ -77,6 +77,10 @@ pub struct RouteDomain {
     /// DNS configuration for verification.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dns_config: Option<DnsConfig>,
+    /// Expected TXT challenge value, fixed when the domain is created.
+    /// `None` for shared domains and domains created before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub txt_challenge_value: Option<String>,
     /// Domain creation timestamp.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,

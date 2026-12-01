@@ -7,6 +7,7 @@ use crate::application::dto::{
     CreateDomainDto, CustomPagesDto, DomainAttentionDto, DomainDto, DomainSummaryDto,
     PaginatedDomainsDto, UpdateCustomPagesDto, UpdateDomainDto,
 };
+use crate::application::services::custom_domains::{create_user_domain, delete_user_domain};
 use crate::domain::entities::ApiError;
 use crate::presentation::middleware::{
     render_created, render_error, render_no_content, render_success, DepotExt, UserExt,
@@ -295,15 +296,17 @@ pub async fn create_domain(req: &mut Request, depot: &mut Depot, res: &mut Respo
         }
     };
 
-    // Check if domain already exists
-    if app_state.domain_repo.name_exists(&dto.name).await.unwrap_or(false) {
-        render_error(res, ApiError::conflict("Domain already exists"));
-        return;
-    }
+    let owner_email = depot.user_profile().ok().and_then(|p| p.email.clone());
 
-    let domain = dto.to_entity(&user_id);
-
-    match app_state.domain_repo.create(&domain).await {
+    match create_user_domain(
+        app_state.domain_repo.as_ref(),
+        dto,
+        &user_id,
+        owner_email.as_deref(),
+        &app_state.settings.domain_verifier.txt_secret,
+    )
+    .await
+    {
         Ok(created) => {
             // Submit it to domain-verifier right away rather than waiting for
             // the user to click "Verify" — same outbox path verify_domain()
@@ -450,7 +453,7 @@ pub async fn delete_domain(req: &mut Request, depot: &mut Depot, res: &mut Respo
         return;
     }
 
-    match app_state.domain_repo.delete(id).await {
+    match delete_user_domain(app_state.domain_repo.as_ref(), app_state.outbox_repo.as_ref(), id).await {
         Ok(()) => render_no_content(res),
         Err(e) => render_error(res, e),
     }

@@ -67,6 +67,14 @@ resource "random_password" "jwt_secret" {
   special = false
 }
 
+# Key for custom domains' TXT challenge values. Generated once and kept in
+# state: replacing it changes the TXT record users need for every custom
+# domain added afterwards.
+resource "random_password" "domain_txt_secret" {
+  length  = 48
+  special = false
+}
+
 resource "aws_secretsmanager_secret" "api" {
   name                    = "shortas/${var.environment}/api"
   description             = "API secrets for Shortas"
@@ -84,6 +92,8 @@ resource "aws_secretsmanager_secret_version" "api" {
     jwt_secret     = random_password.jwt_secret.result
     encryption_key = var.encryption_key != "" ? var.encryption_key : random_password.jwt_secret.result
     api_key        = var.api_key
+    # api reads this as APP__DOMAIN_VERIFIER__TXT_SECRET.
+    domain_txt_secret = random_password.domain_txt_secret.result
   })
 }
 
