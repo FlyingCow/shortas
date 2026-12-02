@@ -3,6 +3,9 @@ import { getToken, updateToken, isAuthenticated, isInitialized } from '../config
 import { getProxyApiUrl } from '../config/runtimeEnv';
 import { useMockData, mockAnalytics, mockRoutes, mockUserSettings } from '../config/development';
 import { getCountryDisplayName } from '../utils/countries';
+import {
+  denialOf, EntitlementKey, EntitlementValue, EntitlementValues, upgradeMessage, UPGRADE_REQUIRED_EVENT,
+} from '../utils/plans';
 
 // API base URLs (runtime from env.js when in Docker)
 const PROXY_API_URL = getProxyApiUrl();
@@ -65,6 +68,13 @@ const createApiInstance = (baseURL: string): AxiosInstance => {
       if (error.response?.status === 401) {
         // Token expired or invalid, redirect to logged out page
         window.location.href = '/logged-out';
+      }
+      // The plan refused the action: show a hint naming what to upgrade, and
+      // let whoever shows entitlements reload them (ours may be stale).
+      const denial = denialOf(error);
+      if (denial) {
+        error.response.data.message = upgradeMessage(denial);
+        window.dispatchEvent(new CustomEvent(UPGRADE_REQUIRED_EVENT, { detail: denial }));
       }
       return Promise.reject(error);
     }
@@ -393,6 +403,8 @@ export interface DomainDto {
   isShared?: boolean;
   /** Value for the domain's TXT challenge record; absent for shared domains. */
   txtChallengeValue?: string;
+  /** The owner's plan allows fewer domains: its links are served as blocked. */
+  suspendedByPlan?: boolean;
 }
 
 export interface DnsConfigDto {
@@ -473,6 +485,8 @@ export interface ConversionDto extends ConversionInputDto {
   id: string;
   workspaceId: string;
   status: ConversionStatus;
+  /** The workspace Owner's plan lacks conversions: acts as paused, status kept. */
+  suspendedByPlan?: boolean;
   version: number;
   publicKey: string;
   archivedSteps: ConversionStepDto[];
@@ -626,6 +640,48 @@ export interface ConversionLog {
   hasMore: boolean;
 }
 
+// Plan Types
+export interface PlanPriceDto {
+  amountCents: number;
+  currency: string;
+  interval: 'month' | 'year';
+}
+
+export interface PlanDto {
+  id: string;
+  key: string;
+  name: string;
+  price?: PlanPriceDto | null;
+  isDefault: boolean;
+  entitlements: EntitlementValues;
+}
+
+export interface EntitlementsDto {
+  planKey: string;
+  /** Every key, after grants. */
+  values: Record<EntitlementKey, EntitlementValue>;
+}
+
+export interface ResourceUsageDto {
+  used: number;
+  suspended: number;
+}
+
+/** The caller's own plan. */
+export interface PlanSummaryDto {
+  plan: PlanDto;
+  entitlements: EntitlementsDto;
+  usage: Partial<Record<EntitlementKey, ResourceUsageDto>>;
+}
+
+/** What applies inside a workspace: its Owner's entitlements. */
+export interface WorkspaceEntitlementsDto {
+  workspaceId: string;
+  entitlements: EntitlementsDto;
+  suspended: boolean;
+  memberUsage: ResourceUsageDto;
+}
+
 // Workspace Types
 export interface WorkspaceDto {
   id: string;
@@ -639,6 +695,10 @@ export interface WorkspaceDto {
   routeCount?: number;
   /** The current user's role in this workspace ("Owner", "Admin", or "Member") */
   userRole?: string;
+  /** The Owner's plan allows fewer workspaces: read-only. */
+  suspendedByPlan?: boolean;
+  /** The current user's own membership is suspended by the Owner's plan. */
+  membershipSuspended?: boolean;
 }
 
 export interface BlockedRouteSummaryDto {
@@ -668,6 +728,8 @@ export interface UserWorkspaceDto {
   joinedAt?: string;
   email?: string;
   name?: string;
+  /** The Owner's plan allows fewer members: no access until restored. */
+  suspendedByPlan?: boolean;
 }
 
 export interface CreateWorkspaceDto {
@@ -1141,6 +1203,29 @@ export const apiService = {
   },
 
   // Workspaces API
+  plans: {
+    /** The caller's plan, entitlements and usage. */
+    mine: async (): Promise<PlanSummaryDto> => {
+      const response = await routerApi.get('/user/plan');
+      return response.data;
+    },
+    /** The workspace Owner's entitlements. */
+    forWorkspace: async (workspaceId: string): Promise<WorkspaceEntitlementsDto> => {
+      const response = await routerApi.get(`/workspaces/${workspaceId}/entitlements`);
+      return response.data;
+    },
+    /** Make suspended `id` active in place of active `withId`. */
+    swapDomain: async (id: string, withId: string): Promise<void> => {
+      await routerApi.post(`/domains/${id}/swap`, { with: withId });
+    },
+    swapWorkspace: async (id: string, withId: string): Promise<void> => {
+      await routerApi.post(`/workspaces/${id}/swap`, { with: withId });
+    },
+    swapMember: async (workspaceId: string, userId: string, withUserId: string): Promise<void> => {
+      await routerApi.post(`/workspaces/${workspaceId}/members/${encodeURIComponent(userId)}/swap`, { with: withUserId });
+    },
+  },
+
   workspaces: {
     list: async (): Promise<WorkspaceDto[]> => {
       const response = await routerApi.get('/workspaces');

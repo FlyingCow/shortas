@@ -7,10 +7,21 @@ jest.mock('../services/api', () => ({
     workspaces: {
       list: jest.fn(),
     },
+    plans: {
+      mine: jest.fn(),
+      forWorkspace: jest.fn(),
+    },
   },
 }));
 
 const mockList = apiService.workspaces.list as jest.Mock;
+const mockMine = apiService.plans.mine as jest.Mock;
+const mockForWorkspace = apiService.plans.forWorkspace as jest.Mock;
+
+const values = (conversions: boolean) => ({
+  planKey: conversions ? 'pro' : 'free',
+  values: { conversions, custom_domains: 1, workspaces: 1, workspace_members: 2 },
+});
 
 const STORAGE_KEY = 'shortas.currentWorkspaceId';
 
@@ -29,6 +40,8 @@ describe('WorkspaceContext', () => {
   beforeEach(() => {
     localStorage.clear();
     mockList.mockReset();
+    mockMine.mockReset().mockRejectedValue(new Error('not loaded'));
+    mockForWorkspace.mockReset().mockRejectedValue(new Error('not loaded'));
   });
 
   it('throws when useWorkspace is used outside a WorkspaceProvider', () => {
@@ -102,5 +115,39 @@ describe('WorkspaceContext', () => {
 
     expect(result.current.currentWorkspaceId).toBe('ws-2');
     expect(localStorage.getItem(STORAGE_KEY)).toBe('ws-2');
+  });
+
+  it('loads the current workspace Owner\'s entitlements and the user\'s plan', async () => {
+    mockList.mockResolvedValue([workspace('ws-1'), workspace('ws-2')]);
+    mockMine.mockResolvedValue({ plan: { key: 'free' }, entitlements: values(false), usage: {} });
+    mockForWorkspace.mockImplementation(async (id: string) => ({
+      workspaceId: id, entitlements: values(id === 'ws-2'), suspended: false, memberUsage: { used: 0, suspended: 0 },
+    }));
+
+    const { result } = renderHook(() => useWorkspace(), { wrapper: WorkspaceProvider });
+    await waitFor(() => expect(result.current.entitlements?.workspaceId).toBe('ws-1'));
+    expect(result.current.entitlements?.entitlements.values.conversions).toBe(false);
+    expect(result.current.plan?.plan.key).toBe('free');
+
+    act(() => result.current.setCurrentWorkspaceId('ws-2'));
+    await waitFor(() => expect(result.current.entitlements?.workspaceId).toBe('ws-2'));
+    expect(result.current.entitlements?.entitlements.values.conversions).toBe(true);
+  });
+
+  it('reloads entitlements when the API refuses something for the plan', async () => {
+    mockList.mockResolvedValue([workspace('ws-1')]);
+    mockForWorkspace.mockResolvedValue({
+      workspaceId: 'ws-1', entitlements: values(true), suspended: false, memberUsage: { used: 0, suspended: 0 },
+    });
+    const { result } = renderHook(() => useWorkspace(), { wrapper: WorkspaceProvider });
+    await waitFor(() => expect(result.current.entitlements?.entitlements.values.conversions).toBe(true));
+
+    mockForWorkspace.mockResolvedValue({
+      workspaceId: 'ws-1', entitlements: values(false), suspended: false, memberUsage: { used: 0, suspended: 0 },
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent('shortas:upgrade-required', { detail: { key: 'conversions', value: false } }));
+    });
+    await waitFor(() => expect(result.current.entitlements?.entitlements.values.conversions).toBe(false));
   });
 });

@@ -4,10 +4,10 @@ use chrono::Utc;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use super::CoverageSignal;
+use super::{CoverageSignal, EntitlementService};
 use crate::domain::entities::{
-    ApiError, Conversion, ConversionDefinition, ConversionStatus, ErrorCode, OptionExt, Result,
-    RouteDomain,
+    ApiError, Conversion, ConversionDefinition, ConversionStatus, EntitlementKey, ErrorCode, OptionExt,
+    Result, RouteDomain,
 };
 use crate::domain::traits::{
     CertificateLookup, ConversionRepository, DomainRepository, WorkspaceRepository,
@@ -19,6 +19,7 @@ pub struct ConversionService {
     domains: Arc<dyn DomainRepository>,
     certificates: Arc<dyn CertificateLookup>,
     coverage: CoverageSignal,
+    entitlements: Arc<EntitlementService>,
 }
 
 impl ConversionService {
@@ -28,6 +29,7 @@ impl ConversionService {
         domains: Arc<dyn DomainRepository>,
         certificates: Arc<dyn CertificateLookup>,
         coverage: CoverageSignal,
+        entitlements: Arc<EntitlementService>,
     ) -> Self {
         Self {
             conversions,
@@ -35,6 +37,7 @@ impl ConversionService {
             domains,
             certificates,
             coverage,
+            entitlements,
         }
     }
 
@@ -89,6 +92,7 @@ impl ConversionService {
         user_id: &str,
     ) -> Result<(Conversion, String)> {
         self.require_admin(workspace_id, user_id).await?;
+        self.entitlements.require_workspace_flag(workspace_id, EntitlementKey::Conversions).await?;
         let definition = self.check(workspace_id, definition, None).await?;
         let (conversion, secret) = Conversion::new(workspace_id, definition, user_id.to_string());
         self.conversions.create(&conversion).await?;
@@ -120,6 +124,7 @@ impl ConversionService {
 
     pub async fn activate(&self, workspace_id: Uuid, id: Uuid, user_id: &str) -> Result<Conversion> {
         self.require_admin(workspace_id, user_id).await?;
+        self.entitlements.require_workspace_flag(workspace_id, EntitlementKey::Conversions).await?;
         let mut conversion = self.find(workspace_id, id).await?;
         conversion.transition(ConversionStatus::Activating)?;
         self.require_eligible_domain(&conversion).await?;
@@ -186,12 +191,12 @@ impl ConversionService {
         Ok(membership.is_admin())
     }
 
+    /// Changes also need the workspace not to be suspended by plan.
     async fn require_admin(&self, workspace_id: Uuid, user_id: &str) -> Result<()> {
-        if self.require_member(workspace_id, user_id).await? {
-            Ok(())
-        } else {
-            Err(ApiError::forbidden())
+        if !self.require_member(workspace_id, user_id).await? {
+            return Err(ApiError::forbidden());
         }
+        self.entitlements.require_writable(workspace_id).await
     }
 
     /// Validates a definition, including what it refers to. Domains and routes
@@ -301,9 +306,10 @@ mod tests {
     use super::*;
     use crate::domain::entities::conversion::tests::definition;
     use crate::domain::entities::{DomainVerificationStatus, UserWorkspace};
+    use crate::domain::entities::{EntitlementValue, Plan};
     use crate::domain::traits::{
-        MockCertificateLookup, MockConversionRepository, MockDomainRepository,
-        MockWorkspaceRepository,
+        MockCertificateLookup, MockConversionRepository, MockDomainRepository, MockPlanRepository,
+        MockWorkspaceRepository, UserPlan,
     };
     use chrono::Duration;
 
@@ -313,6 +319,8 @@ mod tests {
         domain: Option<RouteDomain>,
         certificate_days: Option<i64>,
         known_routes: i64,
+        /// Whether the workspace Owner's plan includes conversions.
+        entitled: bool,
     }
 
     fn eligible_domain() -> RouteDomain {
@@ -334,6 +342,7 @@ mod tests {
                 domain: Some(eligible_domain()),
                 certificate_days: Some(30),
                 known_routes: 0,
+                entitled: true,
             }
         }
     }
@@ -347,6 +356,9 @@ mod tests {
                     .then(|| UserWorkspace::new(user.into(), w, user.into())))
             });
             workspaces.expect_get_owner_user_id().returning(|_| Ok(Some("Owner".into())));
+            workspaces
+                .expect_get_by_id()
+                .returning(|id| Ok(Some(crate::domain::entities::Workspace { id, ..Default::default() })));
             let mut conversions = MockConversionRepository::new();
             let existing = self.existing;
             conversions.expect_get().returning(move |_, _| Ok(existing.clone()));
@@ -371,12 +383,33 @@ mod tests {
             certificates
                 .expect_certificate_expiry()
                 .returning(move |_| Ok(days.map(|d| Utc::now() + Duration::days(d))));
+            let mut plans = MockPlanRepository::new();
+            let entitled = self.entitled;
+            plans.expect_user_plan().returning(move |owner| {
+                assert_eq!(owner, "Owner", "the workspace Owner's plan applies");
+                Ok(Some(UserPlan {
+                    plan: Plan {
+                        id: Uuid::nil(),
+                        key: "p".into(),
+                        name: "p".into(),
+                        price: None,
+                        is_default: false,
+                        entitlements: [(EntitlementKey::Conversions, EntitlementValue::Flag(entitled))].into(),
+                        created_at: Utc::now(),
+                        updated_at: Utc::now(),
+                    },
+                    grants: vec![],
+                }))
+            });
+            let workspaces: Arc<dyn WorkspaceRepository> = Arc::new(workspaces);
+            let entitlements = Arc::new(EntitlementService::new(Arc::new(plans), workspaces.clone()));
             ConversionService::new(
                 Arc::new(conversions),
-                Arc::new(workspaces),
+                workspaces,
                 Arc::new(domains),
                 Arc::new(certificates),
                 CoverageSignal::default(),
+                entitlements,
             )
         }
     }
@@ -413,6 +446,24 @@ mod tests {
             let s = Setup { existing: Some(active), ..Default::default() }.build();
             assert_eq!(s.pause(w, id, user).await.err().map(|e| e.code), write, "{user}");
         }
+    }
+
+    #[tokio::test]
+    async fn create_and_activate_need_the_owners_conversions_entitlement() {
+        let (w, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let s = Setup { entitled: false, ..Default::default() }.build();
+        for err in [s.create(w, definition(), "Admin").await.err(), s.activate(w, id, "Admin").await.err()] {
+            let err = err.unwrap();
+            assert_eq!(err.code, ErrorCode::UpgradeRequired);
+            assert_eq!(err.entitlement.unwrap().key, "conversions");
+        }
+        // Members are still told they may not, rather than about the plan.
+        assert_eq!(s.create(w, definition(), "Member").await.unwrap_err().code, ErrorCode::Forbidden);
+        // Pausing stays possible without the entitlement.
+        let mut active = draft();
+        active.status = ConversionStatus::Active;
+        let s = Setup { existing: Some(active), entitled: false, ..Default::default() }.build();
+        s.pause(w, id, "Admin").await.unwrap();
     }
 
     #[tokio::test]

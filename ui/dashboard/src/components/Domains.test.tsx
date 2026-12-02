@@ -1,9 +1,18 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import Domains from './Domains';
 import { apiService } from '../services/api';
 
 jest.mock('../services/api', () => ({
-  apiService: { domains: { list: jest.fn(), delete: jest.fn(), listConversions: jest.fn(), getDnsConfig: jest.fn() } },
+  apiService: {
+    domains: { list: jest.fn(), delete: jest.fn(), listConversions: jest.fn(), getDnsConfig: jest.fn() },
+    plans: { swapDomain: jest.fn() },
+  },
+}));
+let mockPlan: any = null;
+const mockRefreshEntitlements = jest.fn();
+jest.mock('../contexts/WorkspaceContext', () => ({
+  useWorkspace: () => ({ entitlements: null, plan: mockPlan, refreshEntitlements: mockRefreshEntitlements }),
 }));
 const mockShowConfirm = jest.fn();
 jest.mock('../contexts/AlertContext', () => ({
@@ -24,6 +33,7 @@ async function remove(confirmed: boolean) {
 describe('removing a domain', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    mockPlan = null;
     api.list.mockResolvedValue({
       data: [{ id: 'd1', name: 'go.example.com', ownerId: 'u', verificationStatus: 'Verified', verificationReason: '' }],
       pagination: { page: 1, pageSize: 100, totalCount: 1, totalPages: 1 },
@@ -76,6 +86,7 @@ describe('DNS instructions', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    mockPlan = null;
     Object.assign(navigator, { clipboard: { writeText } });
     api.getDnsConfig.mockResolvedValue({
       txtRecordName: '_shortas-domain-challenge', allowedIpv4: ['203.0.113.10'], allowedIpv6: [],
@@ -119,5 +130,53 @@ describe('DNS instructions', () => {
     listDomains([domain({ verificationStatus: 'Failed', verificationReason: 'shared_domain' })]);
     render(<Domains />);
     expect(await screen.findByText('Shared domain')).toBeInTheDocument();
+  });
+});
+
+const plan = (customDomains: number | null, used: number) => ({
+  plan: { key: 'free' },
+  entitlements: { planKey: 'free', values: { conversions: false, custom_domains: customDomains, workspaces: 1, workspace_members: 2 } },
+  usage: { custom_domains: { used, suspended: 0 }, workspaces: { used: 0, suspended: 0 } },
+});
+
+const domain = (id: string, name: string, extra: object = {}) =>
+  ({ id, name, ownerId: 'u', verificationStatus: 'Verified' as const, verificationReason: '', ...extra });
+
+describe('plan', () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    api.list.mockResolvedValue({
+      data: [domain('d1', 'go.example.com'), domain('d2', 'new.example.com', { suspendedByPlan: true })],
+      pagination: { page: 1, pageSize: 100, totalCount: 2, totalPages: 1 },
+    });
+  });
+
+  const show = async () => {
+    render(<MemoryRouter><Domains /></MemoryRouter>);
+    await screen.findByText('new.example.com');
+  };
+
+  it('locks adding a domain at the limit, with an upgrade hint', async () => {
+    mockPlan = plan(1, 1);
+    await show();
+    expect(screen.getAllByRole('button', { name: /Add Domain/ })[0]).toBeDisabled();
+    expect(screen.getByRole('note')).toHaveTextContent('Your plan allows 1 custom domain, and 1 are in use.');
+  });
+
+  it('allows adding below the limit or when unlimited', async () => {
+    mockPlan = plan(null, 5);
+    await show();
+    expect(screen.getAllByRole('button', { name: /Add Domain/ })[0]).toBeEnabled();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('marks suspended domains and swaps one in place of an active one', async () => {
+    mockPlan = plan(1, 1);
+    (apiService.plans.swapDomain as jest.Mock).mockResolvedValue(undefined);
+    await show();
+    expect(screen.getByText('Suspended by plan')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Make new.example.com active in place of'), { target: { value: 'd1' } });
+    await waitFor(() => expect(apiService.plans.swapDomain).toHaveBeenCalledWith('d2', 'd1'));
+    await waitFor(() => expect(mockRefreshEntitlements).toHaveBeenCalled());
   });
 });

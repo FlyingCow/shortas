@@ -4,7 +4,7 @@ use salvo::prelude::*;
 use serde::Serialize;
 use tracing::error;
 
-use crate::domain::entities::ApiError;
+use crate::domain::entities::{ApiError, EntitlementDenial};
 
 /// Standard error response.
 #[derive(Debug, Serialize)]
@@ -13,6 +13,8 @@ pub struct ErrorResponse {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<EntitlementDenial>,
 }
 
 impl From<ApiError> for ErrorResponse {
@@ -21,6 +23,7 @@ impl From<ApiError> for ErrorResponse {
             code: error.code.as_str().to_string(),
             message: error.message,
             details: error.details,
+            entitlement: error.entitlement.map(|e| *e),
         }
     }
 }
@@ -115,5 +118,30 @@ impl Handler for SecurityHeaders {
             "Referrer-Policy",
             "strict-origin-when-cross-origin".parse().unwrap(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use salvo::test::ResponseExt;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn upgrade_required_renders_402_with_the_entitlement() {
+        let mut res = Response::new();
+        render_error(&mut res, ApiError::upgrade_required("custom_domains", json!(1), Some(1)));
+        assert_eq!(res.status_code, Some(StatusCode::PAYMENT_REQUIRED));
+        let body: serde_json::Value = res.take_json().await.unwrap();
+        assert_eq!(body["code"], "UPGRADE_REQUIRED");
+        assert_eq!(body["entitlement"], json!({ "key": "custom_domains", "value": 1, "usage": 1 }));
+    }
+
+    #[tokio::test]
+    async fn other_errors_have_no_entitlement() {
+        let mut res = Response::new();
+        render_error(&mut res, ApiError::forbidden());
+        let body: serde_json::Value = res.take_json().await.unwrap();
+        assert!(body.get("entitlement").is_none());
     }
 }

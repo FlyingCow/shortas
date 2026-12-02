@@ -22,9 +22,11 @@ const CONFIRM: Record<Action, [string, string, string]> = {
 interface Props {
   conversion: ConversionDto;
   onChange: (conversion: ConversionDto) => void;
+  /** False when the plan lacks conversions: activating would be refused. */
+  canActivate?: boolean;
 }
 
-const LifecycleActions: React.FC<Props> = ({ conversion, onChange }) => {
+const LifecycleActions: React.FC<Props> = ({ conversion, onChange, canActivate = true }) => {
   const { showConfirm, showToast } = useAlert();
   const [busy, setBusy] = useState(false);
   const { status } = conversion;
@@ -52,7 +54,7 @@ const LifecycleActions: React.FC<Props> = ({ conversion, onChange }) => {
   if (status === 'Archived') return null;
   return (
     <>
-      {(status === 'Draft' || status === 'Paused') && button('activate', 'btn-primary')}
+      {canActivate && (status === 'Draft' || status === 'Paused') && button('activate', 'btn-primary')}
       {(status === 'Activating' || status === 'Active') && button('pause', 'btn-secondary')}
       {button('archive', 'btn-outline-danger')}
     </>

@@ -39,8 +39,9 @@ impl UserRepository for PgUserRepository {
     async fn upsert<'a>(&self, id: &str, email: &str, name: Option<&'a str>) -> Result<User> {
         sqlx::query(
             r#"
-            INSERT INTO users (id, email, name, created_at, updated_at)
-            VALUES ($1, $2, $3, NOW(), NOW())
+            INSERT INTO users (id, email, name, plan_id, created_at, updated_at)
+            VALUES ($1, $2, $3, (SELECT id FROM plans WHERE is_default), NOW(), NOW())
+            -- The plan is set only on first sight; later upserts keep it.
             ON CONFLICT (id) DO UPDATE
                 SET email = EXCLUDED.email,
                     name = EXCLUDED.name,
@@ -103,5 +104,33 @@ impl UserRepository for PgUserRepository {
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
         Ok(rows.iter().filter_map(|r| Self::map_row(r).ok()).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::traits::PlanRepository;
+    use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
+    use crate::infrastructure::repositories::PgPlanRepository;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn first_upsert_assigns_default_plan_and_later_upserts_keep_it() {
+        let pool = test_pool().await;
+        let users = PgUserRepository::new(pool.clone());
+        let plans = PgPlanRepository::new(pool.clone());
+        let id = uuid::Uuid::new_v4().to_string();
+        let email = format!("{id}@example.test");
+        let _guard = crate::infrastructure::repositories::plan_repo::tests::DEFAULT_PLAN.read().await;
+
+        users.upsert(&id, &email, None).await.unwrap();
+        let assigned = plans.user_plan(&id).await.unwrap().unwrap().plan;
+        assert!(assigned.is_default);
+
+        let other = plans.list().await.unwrap().into_iter().find(|p| !p.is_default).unwrap();
+        plans.set_user_plan(&id, other.id).await.unwrap();
+        users.upsert(&id, &email, Some("Renamed")).await.unwrap();
+        assert_eq!(plans.user_plan(&id).await.unwrap().unwrap().plan.id, other.id);
     }
 }

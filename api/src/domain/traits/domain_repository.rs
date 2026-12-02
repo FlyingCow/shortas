@@ -46,6 +46,10 @@ pub trait DomainRepository: Send + Sync {
     /// Create a new domain.
     async fn create(&self, domain: &RouteDomain) -> Result<RouteDomain>;
 
+    /// Create a user's own domain, refused with upgrade required when the
+    /// owner already has `limit` (`None`: unlimited) non-shared domains.
+    async fn create_limited(&self, domain: &RouteDomain, limit: Option<u64>) -> Result<RouteDomain>;
+
     /// Update an existing domain.
     async fn update(&self, domain: &RouteDomain) -> Result<RouteDomain>;
 

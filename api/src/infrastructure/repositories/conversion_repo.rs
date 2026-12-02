@@ -76,6 +76,7 @@ impl PgConversionRepository {
             activated_at: row.try_get("activated_at").map_err(db_err)?,
             created_at: row.try_get("created_at").map_err(db_err)?,
             updated_at: row.try_get("updated_at").map_err(db_err)?,
+            suspended_by_plan: row.try_get("suspended_by_plan").map_err(db_err)?,
         })
     }
 
@@ -292,7 +293,7 @@ impl ConversionRepository for PgConversionRepository {
             let updated = sqlx::query(
                 "UPDATE conversions SET status = 'Active', version = version + 1, updated_at = NOW(), \
                      activated_at = COALESCE(activated_at, NOW()) \
-                 WHERE id = $1 AND status = 'Activating' AND NOT EXISTS ( \
+                 WHERE id = $1 AND status = 'Activating' AND NOT suspended_by_plan AND NOT EXISTS ( \
                      SELECT 1 FROM route_properties p WHERE LOWER(p.workspace_id) = $2 \
                        AND p.track_conversions <> p.track_conversions_sent)",
             )

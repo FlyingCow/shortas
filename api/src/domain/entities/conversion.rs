@@ -216,9 +216,17 @@ pub struct Conversion {
     pub activated_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Set while the workspace Owner's plan lacks conversions. The status is
+    /// kept; the conversion behaves as paused until the plan allows it again.
+    pub suspended_by_plan: bool,
 }
 
 impl Conversion {
+    /// Whether live events are accepted.
+    pub fn is_live(&self) -> bool {
+        self.status == ConversionStatus::Active && !self.suspended_by_plan
+    }
+
     /// A new draft with its secret key, which is not kept anywhere else.
     pub fn new(
         workspace_id: Uuid,
@@ -241,6 +249,7 @@ impl Conversion {
             activated_at: None,
             created_at: now,
             updated_at: now,
+            suspended_by_plan: false,
         };
         (conversion, secret)
     }

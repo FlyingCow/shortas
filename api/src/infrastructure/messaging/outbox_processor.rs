@@ -6,6 +6,7 @@ use tokio::sync::broadcast;
 use tokio::time::interval;
 use tracing::{error, info, warn};
 
+use crate::application::services::{PlanEnforcementService, RouteService};
 use crate::domain::entities::OutboxMessageType;
 use crate::domain::traits::{ConversionRepository, DomainRepository, InvitationRepository, OutboxRepository};
 use crate::infrastructure::http_clients::{ClickRouterClient, DomainVerifierClient, RouteVerifierClient};
@@ -25,6 +26,8 @@ pub struct OutboxProcessor {
     domain_verifier_client: Arc<DomainVerifierClient>,
     conversion_repo: Arc<dyn ConversionRepository>,
     click_router: Arc<ClickRouterClient>,
+    plan_enforcement: Arc<PlanEnforcementService>,
+    route_service: Arc<RouteService>,
 }
 
 impl OutboxProcessor {
@@ -40,6 +43,8 @@ impl OutboxProcessor {
         domain_verifier_client: Arc<DomainVerifierClient>,
         conversion_repo: Arc<dyn ConversionRepository>,
         click_router: Arc<ClickRouterClient>,
+        plan_enforcement: Arc<PlanEnforcementService>,
+        route_service: Arc<RouteService>,
     ) -> Self {
         Self {
             outbox_repo,
@@ -52,6 +57,8 @@ impl OutboxProcessor {
             domain_verifier_client,
             conversion_repo,
             click_router,
+            plan_enforcement,
+            route_service,
         }
     }
 
@@ -137,6 +144,12 @@ impl OutboxProcessor {
                 }
                 OutboxMessageType::RemoveDomainVerification => {
                     self.process_remove_domain_verification(&message.payload).await
+                }
+                OutboxMessageType::ReconcileEntitlements => {
+                    self.process_reconcile_entitlements(&message.payload).await
+                }
+                OutboxMessageType::SyncDomainRoutes => {
+                    self.process_sync_domain_routes(&message.payload).await
                 }
             };
 
@@ -295,6 +308,22 @@ impl OutboxProcessor {
                 self.click_router.delete_conversion(&public_key).await
             }
         }
+    }
+
+    /// Apply an owner's current entitlements to what they have.
+    async fn process_reconcile_entitlements(&self, payload: &serde_json::Value) -> anyhow::Result<()> {
+        let owner_id = payload["owner_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Missing owner_id"))?;
+        self.plan_enforcement.reconcile(owner_id).await?;
+        Ok(())
+    }
+
+    /// Re-send a domain's routes after its plan suspension changed.
+    async fn process_sync_domain_routes(&self, payload: &serde_json::Value) -> anyhow::Result<()> {
+        let domain_id: uuid::Uuid = serde_json::from_value(payload["domain_id"].clone())?;
+        self.route_service.sync_domain_routes(domain_id).await?;
+        Ok(())
     }
 
     /// Expire any pending invitations past their expiry date.

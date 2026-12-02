@@ -1,0 +1,91 @@
+//! Limit checks that run inside a create's own transaction, under an
+//! advisory lock, so concurrent creates cannot both pass.
+
+use sqlx::{Postgres, Transaction};
+
+use crate::domain::entities::{ApiError, EntitlementKey, EntitlementValue, Result};
+
+fn db_err(e: sqlx::Error) -> ApiError {
+    ApiError::internal(e.to_string())
+}
+
+/// Serializes plan-limited writes (and reconciles) for one owner.
+pub(crate) fn owner_lock(owner_id: &str) -> String {
+    format!("plan-owner:{owner_id}")
+}
+
+/// Serializes membership writes for one workspace.
+pub(crate) fn members_lock(workspace_id: uuid::Uuid) -> String {
+    format!("plan-members:{workspace_id}")
+}
+
+/// Members other than the Owner plus live pending invitations, leaving out
+/// the invitation being accepted (it becomes the new membership).
+pub(crate) async fn member_count(
+    tx: &mut Transaction<'_, Postgres>,
+    workspace_id: uuid::Uuid,
+    accepting: Option<uuid::Uuid>,
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "SELECT \
+            (SELECT COUNT(*) FROM user_workspaces WHERE workspace_id = $1 AND role <> 'Owner') + \
+            (SELECT COUNT(*) FROM workspace_invitations \
+              WHERE workspace_id = $1 AND status = 'Pending' AND expires_at > NOW() \
+                AND id IS DISTINCT FROM $2)",
+    )
+    .bind(workspace_id)
+    .bind(accepting)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_err)
+}
+
+/// Locks the workspace's memberships and refuses when no room is left.
+pub(crate) async fn guard_members(
+    tx: &mut Transaction<'_, Postgres>,
+    workspace_id: uuid::Uuid,
+    limit: Option<u64>,
+    accepting: Option<uuid::Uuid>,
+) -> Result<()> {
+    lock(tx, &members_lock(workspace_id)).await?;
+    let used = member_count(tx, workspace_id, accepting).await?;
+    check(EntitlementKey::WorkspaceMembers, limit, used)
+}
+
+/// Held until the transaction ends.
+pub(crate) async fn lock(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(key)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+/// Refuses with upgrade required unless one more fits beside `used`.
+pub(crate) fn check(key: EntitlementKey, limit: Option<u64>, used: i64) -> Result<()> {
+    let used = used.max(0) as u64;
+    match limit {
+        Some(limit) if used >= limit => Err(ApiError::upgrade_required(
+            key.as_str(),
+            EntitlementValue::Limit(Some(limit)).to_json(),
+            Some(used),
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::entities::ErrorCode;
+
+    #[test]
+    fn check_allows_until_the_limit() {
+        assert!(check(EntitlementKey::CustomDomains, Some(2), 1).is_ok());
+        assert!(check(EntitlementKey::CustomDomains, None, 1_000).is_ok());
+        let err = check(EntitlementKey::CustomDomains, Some(2), 2).unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        assert_eq!(err.entitlement.unwrap().usage, Some(2));
+    }
+}

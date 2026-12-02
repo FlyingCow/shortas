@@ -39,11 +39,26 @@ pub trait WorkspaceRepository: Send + Sync {
     /// Delete a workspace by ID.
     async fn delete(&self, id: Uuid) -> Result<()>;
 
+    /// Create a workspace with `owner_id` as its Owner, refused with upgrade
+    /// required when the owner already owns `limit` (`None`: unlimited)
+    /// workspaces besides their personal one.
+    async fn create_owned(&self, workspace: &Workspace, owner_id: &str, limit: Option<u64>) -> Result<Workspace>;
+
     /// Get user's system workspace (auto-created).
     async fn get_system_workspace(&self, user_id: &str) -> Result<Option<Workspace>>;
 
     /// Create system workspace for user.
     async fn create_system_workspace(&self, user_id: &str) -> Result<Workspace>;
+
+    /// Add a non-Owner member, refused with upgrade required when members
+    /// plus pending invitations already reach `limit` (`None`: unlimited).
+    /// `accepting` is the invitation this membership comes from, if any.
+    async fn add_member_limited(
+        &self,
+        membership: &UserWorkspace,
+        limit: Option<u64>,
+        accepting: Option<Uuid>,
+    ) -> Result<UserWorkspace>;
 
     /// Add user to workspace.
     async fn add_member(&self, membership: &UserWorkspace) -> Result<UserWorkspace>;
@@ -71,6 +86,11 @@ pub trait WorkspaceRepository: Send + Sync {
 
     /// Check if user has access to workspace.
     async fn user_has_access(&self, workspace_id: Uuid, user_id: &str) -> Result<bool>;
+
+    /// Whether the user's membership exists but is suspended by the Owner's
+    /// plan. Suspended memberships grant no access: `get_membership` and
+    /// `user_has_access` leave them out.
+    async fn is_membership_suspended(&self, workspace_id: Uuid, user_id: &str) -> Result<bool>;
 
     /// Get the user ID of the workspace's owner, if any.
     async fn get_owner_user_id(&self, workspace_id: Uuid) -> Result<Option<String>>;

@@ -11,6 +11,7 @@ pub mod invitation;
 pub mod notification;
 pub mod notification_event;
 pub mod outbox;
+pub mod plan;
 pub mod route;
 pub mod user;
 
@@ -26,7 +27,7 @@ pub use domain::{
 };
 
 // Re-export error types
-pub use error::{ApiError, ErrorCode, OptionExt, Result, ResultExt};
+pub use error::{ApiError, EntitlementDenial, ErrorCode, OptionExt, Result, ResultExt};
 
 // Re-export route types
 pub use route::{
@@ -34,8 +35,9 @@ pub use route::{
     QrSettings, Route, RouteProperties, RouteStatus, RoutingPolicy, RoutingTerminal,
 };
 
-// Re-export outbox and user types
+// Re-export outbox, plan and user types
 pub use outbox::*;
+pub use plan::*;
 pub use user::*;
 
 // Re-export invitation and notification types

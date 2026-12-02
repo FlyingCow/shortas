@@ -305,3 +305,36 @@ describe('RoutesWithSidebar navigation', () => {
     await waitFor(() => expect(currentPath()).toBe('/routes'));
   });
 });
+
+describe('RoutesWithSidebar in a workspace suspended by plan', () => {
+  const suspended = (value: boolean) => ({
+    workspaces: [],
+    currentWorkspaceId: 'ws1',
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: {} },
+      suspended: value,
+      memberUsage: { used: 0, suspended: 0 },
+    },
+  });
+
+  it('hides creating, editing and deleting routes and says why', async () => {
+    mockWorkspaceState = suspended(true);
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.queryByText('Create Route')).toBeNull();
+    expect(screen.queryByText('Edit Route')).toBeNull();
+    expect(screen.queryByTitle('Edit route')).toBeNull();
+    expect(screen.queryByTitle('Delete route')).toBeNull();
+    expect(screen.getByRole('note')).toHaveTextContent(/read-only/);
+  });
+
+  it('keeps them when the workspace is active', async () => {
+    mockWorkspaceState = suspended(false);
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.getByText('Create Route')).toBeInTheDocument();
+    expect(screen.getByText('Edit Route')).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});

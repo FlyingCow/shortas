@@ -8,10 +8,36 @@ jest.mock('../contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: mockTheme, setTheme: mockSetTheme }),
 }));
 
+let mockPlan: any = null;
+jest.mock('../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ plan: mockPlan }) }));
+
 describe('SettingsUnified', () => {
   beforeEach(() => {
     mockSetTheme.mockClear();
     mockTheme = 'light';
+    mockPlan = null;
+  });
+
+  it('shows the plan, its price, entitlements and usage including what is over the limit', () => {
+    mockPlan = {
+      plan: { id: 'p', key: 'pro', name: 'Pro', isDefault: false, entitlements: {}, price: { amountCents: 900, currency: 'EUR', interval: 'month' } },
+      entitlements: { planKey: 'pro', values: { conversions: true, custom_domains: 1, workspaces: null, workspace_members: 20 } },
+      usage: { custom_domains: { used: 1, suspended: 2 }, workspaces: { used: 4, suspended: 0 } },
+    };
+    render(<Settings />);
+    expect(screen.getByText('Pro')).toBeInTheDocument();
+    expect(screen.getByText(/€9\.00 \/ month/)).toBeInTheDocument();
+    const row = (label: string) => screen.getByRole('row', { name: new RegExp(label) }).textContent;
+    expect(row('Conversion tracking')).toContain('Included');
+    expect(row('Custom domains')).toMatch(/1.*1.*2 suspended/);
+    expect(row('^Workspaces')).toContain('Unlimited');
+    expect(row('Workspace members')).toContain('20');
+    expect(screen.getByText(/over your plan's limits/)).toBeInTheDocument();
+  });
+
+  it('says so when the plan cannot be loaded', () => {
+    render(<Settings />);
+    expect(screen.getByText('Your plan could not be loaded.')).toBeInTheDocument();
   });
 
   it('marks the active theme option and shows the current theme label', () => {

@@ -11,6 +11,10 @@ pub trait InvitationRepository: Send + Sync {
     /// Create a new invitation.
     async fn create(&self, invitation: &WorkspaceInvitation) -> Result<WorkspaceInvitation>;
 
+    /// Create an invitation, refused with upgrade required when members plus
+    /// pending invitations already reach `limit` (`None`: unlimited).
+    async fn create_limited(&self, invitation: &WorkspaceInvitation, limit: Option<u64>) -> Result<WorkspaceInvitation>;
+
     /// Get an invitation by ID.
     async fn get_by_id(&self, id: Uuid) -> Result<Option<WorkspaceInvitation>>;
 

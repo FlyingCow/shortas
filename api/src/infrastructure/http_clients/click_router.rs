@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
-use crate::domain::entities::{Conversion, ConversionStatus, Route, RoutingPolicy};
+use crate::domain::entities::{Conversion, Route, RoutingPolicy};
 use crate::domain::traits::CertificateLookup;
 use crate::settings::ClickRouterSettings;
 
@@ -300,7 +300,7 @@ impl ClickRouterClient {
                 "conversionId": conversion.id,
                 "workspaceId": conversion.workspace_id,
                 "version": conversion.version,
-                "active": conversion.status == ConversionStatus::Active,
+                "active": conversion.is_live(),
                 "secretHash": conversion.secret_hash,
                 "currency": definition.currency,
                 "windowDays": definition.window_days,

@@ -55,6 +55,10 @@ pub enum OutboxMessageType {
     PropagateConversion,
     /// Remove a deleted domain from domain-verifier's ongoing checks.
     RemoveDomainVerification,
+    /// Recompute which of an owner's resources their plan suspends.
+    ReconcileEntitlements,
+    /// Re-send every route on a domain whose plan suspension changed.
+    SyncDomainRoutes,
 }
 
 impl OutboxMessageType {
@@ -68,6 +72,8 @@ impl OutboxMessageType {
             OutboxMessageType::PublishNotificationEvent => "PublishNotificationEvent",
             OutboxMessageType::PropagateConversion => "PropagateConversion",
             OutboxMessageType::RemoveDomainVerification => "RemoveDomainVerification",
+            OutboxMessageType::ReconcileEntitlements => "ReconcileEntitlements",
+            OutboxMessageType::SyncDomainRoutes => "SyncDomainRoutes",
         }
     }
 
@@ -81,6 +87,8 @@ impl OutboxMessageType {
             "DeleteRouteSafetyCheck" => Some(OutboxMessageType::DeleteRouteSafetyCheck),
             "PublishNotificationEvent" => Some(OutboxMessageType::PublishNotificationEvent),
             "PropagateConversion" => Some(OutboxMessageType::PropagateConversion),
+            "ReconcileEntitlements" => Some(OutboxMessageType::ReconcileEntitlements),
+            "SyncDomainRoutes" => Some(OutboxMessageType::SyncDomainRoutes),
             _ => None,
         }
     }
@@ -200,6 +208,26 @@ impl OutboxMessage {
         message
     }
 
+    /// Create a message to reconcile an owner's plan suspensions. Retried until done.
+    pub fn reconcile_entitlements(owner_id: &str) -> Self {
+        let mut message = Self::new(
+            OutboxMessageType::ReconcileEntitlements,
+            serde_json::json!({ "owner_id": owner_id }),
+        );
+        message.max_retries = i32::MAX;
+        message
+    }
+
+    /// Create a message to re-send a domain's routes. Retried until delivered.
+    pub fn sync_domain_routes(domain_id: Uuid) -> Self {
+        let mut message = Self::new(
+            OutboxMessageType::SyncDomainRoutes,
+            serde_json::json!({ "domain_id": domain_id }),
+        );
+        message.max_retries = i32::MAX;
+        message
+    }
+
     /// Create a message to publish a notification event. `idempotency_key`
     /// is set to this outbox message's own id if not already set on `event`.
     pub fn publish_notification_event(event: NotificationEvent) -> Self {
@@ -307,5 +335,22 @@ mod tests {
         assert!(matches!(msg.message_type, OutboxMessageType::PublishNotificationEvent));
         assert_eq!(msg.payload["notification_id"], "workspace.invite_created");
         assert_eq!(msg.payload["idempotency_key"], msg.id.to_string());
+    }
+
+    #[test]
+    fn plan_messages_round_trip_and_retry_until_done() {
+        let owner = OutboxMessage::reconcile_entitlements("user-1");
+        let domain_id = Uuid::new_v4();
+        let domain = OutboxMessage::sync_domain_routes(domain_id);
+        for (message, kind) in [
+            (&owner, OutboxMessageType::ReconcileEntitlements),
+            (&domain, OutboxMessageType::SyncDomainRoutes),
+        ] {
+            assert_eq!(message.message_type, kind);
+            assert_eq!(OutboxMessageType::from_str(kind.as_str()), Some(kind));
+            assert_eq!(message.max_retries, i32::MAX);
+        }
+        assert_eq!(owner.payload["owner_id"], "user-1");
+        assert_eq!(domain.payload["domain_id"], domain_id.to_string());
     }
 }

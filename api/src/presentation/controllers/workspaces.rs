@@ -85,13 +85,13 @@ pub async fn list_workspaces(depot: &mut Depot, res: &mut Response) {
 
     match app_state.workspace_repo.list_by_user(&user_id).await {
         Ok(workspaces) => {
-            let role_by_workspace: std::collections::HashMap<uuid::Uuid, String> = app_state
+            let membership_by_workspace: std::collections::HashMap<uuid::Uuid, (String, bool)> = app_state
                 .workspace_repo
                 .list_memberships_by_user(&user_id)
                 .await
                 .unwrap_or_default()
                 .into_iter()
-                .map(|m| (m.workspace_id, m.role))
+                .map(|m| (m.workspace_id, (m.role, m.suspended_by_plan)))
                 .collect();
 
             let mut dtos = Vec::new();
@@ -107,12 +107,15 @@ pub async fn list_workspaces(depot: &mut Depot, res: &mut Response) {
                     .count_by_workspace(ws.id)
                     .await
                     .unwrap_or(0);
-                let user_role = role_by_workspace.get(&ws.id).cloned();
-                dtos.push(
-                    WorkspaceDto::from_entity(ws)
-                        .with_counts(member_count, route_count)
-                        .with_user_role(user_role),
-                );
+                let (user_role, membership_suspended) = match membership_by_workspace.get(&ws.id) {
+                    Some((role, suspended)) => (Some(role.clone()), *suspended),
+                    None => (None, false),
+                };
+                let mut dto = WorkspaceDto::from_entity(ws)
+                    .with_counts(member_count, route_count)
+                    .with_user_role(user_role);
+                dto.membership_suspended = membership_suspended;
+                dtos.push(dto);
             }
             render_success(res, dtos);
         }
@@ -161,6 +164,10 @@ pub async fn get_workspace(req: &mut Request, depot: &mut Depot, res: &mut Respo
     };
 
     if !app_state.workspace_repo.user_has_access(id, &user_id).await.unwrap_or(false) {
+        if app_state.workspace_repo.is_membership_suspended(id, &user_id).await.unwrap_or(false) {
+            render_error(res, app_state.entitlement_service.membership_suspended(id).await);
+            return;
+        }
         render_error(res, ApiError::forbidden());
         return;
     }
@@ -299,18 +306,21 @@ pub async fn create_workspace(req: &mut Request, depot: &mut Depot, res: &mut Re
 
     let workspace = dto.to_entity();
 
-    match app_state.workspace_repo.create(&workspace).await {
-        Ok(created) => {
-            // Add creator as owner
-            let membership = crate::domain::entities::UserWorkspace::new(
-                user_id,
-                created.id,
-                "Owner".to_string(),
-            );
-            let _ = app_state.workspace_repo.add_member(&membership).await;
-
-            render_created(res, WorkspaceDto::from_entity(created).with_counts(1, 0));
+    let limit = match app_state
+        .entitlement_service
+        .limit(&user_id, crate::domain::entities::EntitlementKey::Workspaces)
+        .await
+    {
+        Ok(limit) => limit,
+        Err(e) => {
+            render_error(res, e);
+            return;
         }
+    };
+
+    // The creator becomes Owner in the same transaction as the limit check.
+    match app_state.workspace_repo.create_owned(&workspace, &user_id, limit).await {
+        Ok(created) => render_created(res, WorkspaceDto::from_entity(created).with_counts(1, 0)),
         Err(e) => render_error(res, e),
     }
 }
@@ -645,9 +655,25 @@ pub async fn add_member(req: &mut Request, depot: &mut Depot, res: &mut Response
         return;
     }
 
+    // A workspace suspended by plan takes no new members.
+    if let Err(e) = app_state.entitlement_service.require_writable(id).await {
+        render_error(res, e);
+        return;
+    }
+    let limit = match app_state
+        .entitlement_service
+        .workspace_limit(id, crate::domain::entities::EntitlementKey::WorkspaceMembers)
+        .await
+    {
+        Ok(limit) => limit,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
     let new_member = dto.to_entity(id);
 
-    match app_state.workspace_repo.add_member(&new_member).await {
+    match app_state.workspace_repo.add_member_limited(&new_member, limit, None).await {
         Ok(added) => render_created(res, WorkspaceMemberDto::from_entity(added)),
         Err(e) => render_error(res, e),
     }

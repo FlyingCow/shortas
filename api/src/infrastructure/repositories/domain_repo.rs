@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::domain::entities::{ApiError, DomainVerificationStatus, Result, RouteDomain};
+use super::plan_limits;
+use crate::domain::entities::{ApiError, DomainVerificationStatus, EntitlementKey, Result, RouteDomain};
 use crate::domain::traits::{DomainRepository, PaginatedResult};
 
 /// PostgreSQL domain repository.
@@ -14,6 +15,60 @@ pub struct PgDomainRepository {
 }
 
 impl PgDomainRepository {
+    /// `limit` is `Some` for a user's own domain: the owner's
+    /// `custom_domains` limit, checked under the owner's lock.
+    async fn insert(&self, domain: &RouteDomain, limit: Option<Option<u64>>) -> Result<RouteDomain> {
+        let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+
+        if let Some(limit) = limit {
+            plan_limits::lock(&mut tx, &plan_limits::owner_lock(&domain.owner_id)).await?;
+            let used: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM route_domains WHERE owner_id = $1 AND NOT is_shared",
+            )
+            .bind(&domain.owner_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            plan_limits::check(EntitlementKey::CustomDomains, limit, used)?;
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO route_domains (id, name, owner_id, is_shared, verification_status,
+                verification_reason, custom_index_url, custom_not_found_url, txt_challenge_value,
+                created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "#,
+        )
+        .bind(domain.id)
+        .bind(&domain.name)
+        .bind(&domain.owner_id)
+        .bind(domain.is_shared)
+        .bind(domain.verification_status.as_str())
+        .bind(&domain.verification_reason)
+        .bind(&domain.custom_index_url)
+        .bind(&domain.custom_not_found_url)
+        .bind(&domain.txt_challenge_value)
+        .bind(Utc::now())
+        .bind(Utc::now())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+        // Seed the stats row so route_repo's plain `UPDATE domain_stats ...`
+        // (no upsert, see route_repo.rs) always has a row to increment.
+        sqlx::query("INSERT INTO domain_stats (domain_id, route_count, updated_at) VALUES ($1, 0, NOW())")
+            .bind(domain.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+
+        tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
+
+        self.get_by_id(domain.id)
+            .await?
+            .ok_or_else(|| ApiError::internal("Failed to retrieve created domain"))
+    }
+
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -52,6 +107,7 @@ impl PgDomainRepository {
             txt_challenge_value,
             created_at,
             updated_at,
+            suspended_by_plan: row.try_get("suspended_by_plan").unwrap_or(false),
         })
     }
 }
@@ -191,44 +247,11 @@ impl DomainRepository for PgDomainRepository {
     }
 
     async fn create(&self, domain: &RouteDomain) -> Result<RouteDomain> {
-        let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+        self.insert(domain, None).await
+    }
 
-        sqlx::query(
-            r#"
-            INSERT INTO route_domains (id, name, owner_id, is_shared, verification_status,
-                verification_reason, custom_index_url, custom_not_found_url, txt_challenge_value,
-                created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            "#,
-        )
-        .bind(domain.id)
-        .bind(&domain.name)
-        .bind(&domain.owner_id)
-        .bind(domain.is_shared)
-        .bind(domain.verification_status.as_str())
-        .bind(&domain.verification_reason)
-        .bind(&domain.custom_index_url)
-        .bind(&domain.custom_not_found_url)
-        .bind(&domain.txt_challenge_value)
-        .bind(Utc::now())
-        .bind(Utc::now())
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-        // Seed the stats row so route_repo's plain `UPDATE domain_stats ...`
-        // (no upsert, see route_repo.rs) always has a row to increment.
-        sqlx::query("INSERT INTO domain_stats (domain_id, route_count, updated_at) VALUES ($1, 0, NOW())")
-            .bind(domain.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-
-        tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-
-        self.get_by_id(domain.id)
-            .await?
-            .ok_or_else(|| ApiError::internal("Failed to retrieve created domain"))
+    async fn create_limited(&self, domain: &RouteDomain, limit: Option<u64>) -> Result<RouteDomain> {
+        self.insert(domain, Some(limit)).await
     }
 
     async fn update(&self, domain: &RouteDomain) -> Result<RouteDomain> {
@@ -372,7 +395,12 @@ impl DomainRepository for PgDomainRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::entities::ErrorCode;
     use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
+
+    fn domain(owner: &str, shared: bool) -> RouteDomain {
+        RouteDomain { is_shared: shared, ..RouteDomain::new(format!("{}.test", Uuid::new_v4()), owner.into()) }
+    }
 
     #[tokio::test]
     #[ignore = "needs PostgreSQL"]
@@ -404,5 +432,32 @@ mod tests {
         assert_eq!(created.txt_challenge_value, None);
 
         repo.delete(created.id).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn create_limited_counts_only_own_domains() {
+        let repo = PgDomainRepository::new(test_pool().await);
+        let owner = Uuid::new_v4().to_string();
+
+        repo.create(&domain(&owner, true)).await.unwrap();
+        repo.create_limited(&domain(&owner, false), Some(1)).await.unwrap();
+        let err = repo.create_limited(&domain(&owner, false), Some(1)).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        assert_eq!(err.entitlement.unwrap().usage, Some(1), "the shared domain is not counted");
+        repo.create_limited(&domain(&owner, false), None).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn concurrent_creates_cannot_both_pass() {
+        let repo = std::sync::Arc::new(PgDomainRepository::new(test_pool().await));
+        let owner = Uuid::new_v4().to_string();
+        let attempts = (0..5).map(|_| {
+            let (repo, d) = (repo.clone(), domain(&owner, false));
+            tokio::spawn(async move { repo.create_limited(&d, Some(2)).await.is_ok() })
+        });
+        let created = futures::future::join_all(attempts).await.into_iter().filter(|r| *r.as_ref().unwrap()).count();
+        assert_eq!(created, 2);
     }
 }

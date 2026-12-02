@@ -6,10 +6,11 @@ import LoadingSpinner from '../LoadingSpinner';
 import LifecycleActions from './LifecycleActions';
 import StatusBadge from './StatusBadge';
 import { ConversionPageProps } from './Conversions';
+import { SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from '../plans/PlanHints';
 
 export const ACTIVATING_POLL_MS = 4000;
 
-const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage }) => {
+const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage, entitled = true, suspended = false }) => {
   const [conversions, setConversions] = useState<ConversionDto[] | null>(null);
   const [error, setError] = useState(false);
 
@@ -42,7 +43,7 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
           <h1 className="page-title">Conversions</h1>
           <p className="page-subtitle">Track signups, orders and other goals reached from your short links</p>
         </div>
-        {canManage && (
+        {canManage && entitled && (
           <div className="page-actions">
             <Link className="btn btn-primary btn-sm" to="/conversions/new">
               <Plus size={16} />
@@ -52,6 +53,8 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
         )}
       </div>
 
+      {!entitled && <UpgradeHint entitlement="conversions" message="Conversion tracking is not included in this workspace Owner's plan. Existing conversions are paused." />}
+      {suspended && <SuspendedWorkspaceHint />}
       {error && <div className="alert alert-error">Failed to load conversions.</div>}
       {!conversions && !error && <LoadingSpinner message="Loading conversions..." />}
       {conversions?.length === 0 && (
@@ -59,7 +62,7 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
           <div className="empty-state-icon"><Target size={24} /></div>
           <div className="empty-state-title">No conversions</div>
           <div className="empty-state-description">
-            {canManage
+            {canManage && entitled
               ? 'Create one to see which links lead to results.'
               : 'An Owner or Admin of this workspace can create them.'}
           </div>
@@ -83,7 +86,7 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
                 {conversions.map((c) => (
                   <tr key={c.id}>
                     <td><Link className="cv-name" to={`/conversions/${c.id}`}>{c.name}</Link></td>
-                    <td><StatusBadge status={c.status} /></td>
+                    <td><StatusBadge status={c.status} />{c.suspendedByPlan && <> <SuspendedBadge /></>}</td>
                     <td className="cv-col-extra">{c.steps.map((s) => s.name).join(' → ')}</td>
                     <td className="cv-col-extra">{c.routeIds ? c.routeIds.length : 'All'}</td>
                     <td className="cv-col-extra">{c.windowDays} days</td>
@@ -94,7 +97,7 @@ const ConversionList: React.FC<ConversionPageProps> = ({ workspaceId, canManage 
                           <Code2 size={14} aria-hidden />
                           Install
                         </Link>
-                        {canManage && <LifecycleActions conversion={c} onChange={replace} />}
+                        {canManage && <LifecycleActions conversion={c} onChange={replace} canActivate={entitled} />}
                       </div>
                     </td>
                   </tr>

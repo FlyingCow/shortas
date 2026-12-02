@@ -174,7 +174,23 @@ pub async fn create_invitation(req: &mut Request, depot: &mut Depot, res: &mut R
         token_hash,
     );
 
-    let created = match app_state.invitation_repo.create(&invitation).await {
+    // A workspace suspended by plan takes no new members.
+    if let Err(e) = app_state.entitlement_service.require_writable(workspace_id).await {
+        render_error(res, e);
+        return;
+    }
+    let limit = match app_state
+        .entitlement_service
+        .workspace_limit(workspace_id, crate::domain::entities::EntitlementKey::WorkspaceMembers)
+        .await
+    {
+        Ok(limit) => limit,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
+    let created = match app_state.invitation_repo.create_limited(&invitation, limit).await {
         Ok(created) => created,
         Err(e) => {
             render_error(res, e);
@@ -461,8 +477,29 @@ async fn accept_invitation_internal(
         return;
     }
 
+    // A workspace suspended by plan takes no new members.
+    if let Err(e) = app_state.entitlement_service.require_writable(invitation.workspace_id).await {
+        render_error(res, e);
+        return;
+    }
+    let limit = match app_state
+        .entitlement_service
+        .workspace_limit(invitation.workspace_id, crate::domain::entities::EntitlementKey::WorkspaceMembers)
+        .await
+    {
+        Ok(limit) => limit,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
+    // Over the limit the invitation stays pending, to accept after an upgrade.
     let membership = UserWorkspace::new(user_id, invitation.workspace_id, invitation.role.clone());
-    let created = match app_state.workspace_repo.add_member(&membership).await {
+    let created = match app_state
+        .workspace_repo
+        .add_member_limited(&membership, limit, Some(invitation.id))
+        .await
+    {
         Ok(m) => m,
         Err(e) => {
             render_error(res, e);
