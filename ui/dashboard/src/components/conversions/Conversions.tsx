@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
+import { useEntitlement, useWorkspaceSuspended } from '../../hooks/useEntitlement';
 import LoadingSpinner from '../LoadingSpinner';
 import ConversionDetail from './ConversionDetail';
 import ConversionEditor from './ConversionEditor';
@@ -9,6 +10,8 @@ import './Conversions.css';
 
 const Conversions: React.FC = () => {
   const { workspaces, loading, currentWorkspaceId } = useWorkspace();
+  const entitled = !useEntitlement('conversions').locked;
+  const suspended = useWorkspaceSuspended();
   const workspace = workspaces.find((w) => w.id === currentWorkspaceId);
 
   if (!workspace) {
@@ -23,13 +26,16 @@ const Conversions: React.FC = () => {
   }
 
   // The API enforces this; here it only hides what would be refused.
-  const canManage = workspace.userRole !== 'Member';
-  const props = { workspaceId: workspace.id, canManage };
+  // A suspended workspace is read-only. Without the Owner's `conversions`
+  // entitlement, existing conversions can still be edited, paused and
+  // archived; creating and activating are what the plan locks.
+  const canManage = workspace.userRole !== 'Member' && !suspended;
+  const props = { workspaceId: workspace.id, canManage, entitled, suspended };
   // Keyed, so switching workspaces never shows the previous one's data.
   return (
     <Routes key={workspace.id}>
       <Route index element={<ConversionList {...props} />} />
-      <Route path="new" element={canManage ? <ConversionEditor {...props} /> : <Navigate to="/conversions" replace />} />
+      <Route path="new" element={canManage && entitled ? <ConversionEditor {...props} /> : <Navigate to="/conversions" replace />} />
       <Route path=":id/edit" element={canManage ? <ConversionEditor {...props} /> : <Navigate to="/conversions" replace />} />
       <Route path=":id/:tab?" element={<ConversionDetail {...props} />} />
       <Route path="*" element={<Navigate to="/conversions" replace />} />
@@ -40,6 +46,10 @@ const Conversions: React.FC = () => {
 export interface ConversionPageProps {
   workspaceId: string;
   canManage: boolean;
+  /** The workspace Owner's plan includes conversions. */
+  entitled?: boolean;
+  /** The workspace is read-only by its Owner's plan. */
+  suspended?: boolean;
 }
 
 export default Conversions;

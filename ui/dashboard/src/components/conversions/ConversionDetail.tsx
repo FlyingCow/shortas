@@ -10,12 +10,13 @@ import InstallView from './InstallView';
 import LifecycleActions from './LifecycleActions';
 import StatusBadge from './StatusBadge';
 import { errorMessage } from './validation';
+import { SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from '../plans/PlanHints';
 
 export type Tab = 'analytics' | 'install' | 'events';
 const TAB_LABELS: Record<Tab, string> = { analytics: 'Analytics', install: 'Install', events: 'Events' };
 const isTab = (t: string | undefined): t is Tab => !!t && t in TAB_LABELS;
 
-const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManage }) => {
+const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManage, entitled = true, suspended = false }) => {
   const { id = '', tab } = useParams<{ id: string; tab?: string }>();
   const navigate = useNavigate();
   const [conversion, setConversion] = useState<ConversionDto | null>(null);
@@ -66,16 +67,20 @@ const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManag
           <h1 className="page-title">{conversion.name}</h1>
           <p className="page-subtitle">
             <StatusBadge status={conversion.status} />{' '}
+            {conversion.suspendedByPlan && <><SuspendedBadge />{' '}</>}
             {activating && 'Covered routes are being updated.'}
           </p>
         </div>
         {canManage && conversion.status !== 'Archived' && (
           <div className="page-actions">
             <Link className="btn btn-sm btn-secondary" to={`/conversions/${conversion.id}/edit`}>Edit</Link>
-            <LifecycleActions conversion={conversion} onChange={setConversion} />
+            <LifecycleActions conversion={conversion} onChange={setConversion} canActivate={entitled} />
           </div>
         )}
       </div>
+
+      {!entitled && <UpgradeHint entitlement="conversions" message="Conversion tracking is not included in this workspace Owner's plan, so this conversion is paused." />}
+      {suspended && <SuspendedWorkspaceHint />}
 
       <div className="cv-tabs" role="tablist">
         {(['analytics', 'install', 'events'] as const).map((t) => (

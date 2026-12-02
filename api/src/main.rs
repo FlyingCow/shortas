@@ -98,6 +98,8 @@ async fn main() -> Result<()> {
         app_state.domain_verifier.clone(),
         app_state.conversion_repo.clone(),
         app_state.click_router.clone(),
+        app_state.plan_enforcement.clone(),
+        app_state.route_service.clone(),
     ));
 
     let outbox_shutdown = shutdown_tx.subscribe();

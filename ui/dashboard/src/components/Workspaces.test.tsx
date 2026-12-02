@@ -1,0 +1,130 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import Workspaces from './Workspaces';
+import { apiService } from '../services/api';
+
+jest.mock('../services/api', () => ({
+  apiService: {
+    workspaces: { list: jest.fn(), getMembers: jest.fn() },
+    invitations: { listPending: jest.fn() },
+    users: { search: jest.fn() },
+    plans: { forWorkspace: jest.fn(), swapWorkspace: jest.fn(), swapMember: jest.fn() },
+  },
+}));
+const mockShowToast = jest.fn();
+jest.mock('../contexts/AlertContext', () => ({
+  useAlert: () => ({ showToast: mockShowToast, showConfirm: jest.fn() }),
+}));
+jest.mock('../config/keycloak', () => ({ getUserInfo: () => ({ sub: 'me' }) }));
+let mockPlan: any = null;
+const mockRefreshEntitlements = jest.fn();
+jest.mock('../contexts/WorkspaceContext', () => ({
+  useWorkspace: () => ({ entitlements: null, plan: mockPlan, refreshEntitlements: mockRefreshEntitlements }),
+}));
+
+const api = apiService as unknown as Record<string, Record<string, jest.Mock>>;
+
+const ws = (id: string, name: string, extra: object = {}) =>
+  ({ id, name, description: '', workspaceType: 'User', isSystem: false, userRole: 'Owner', ...extra });
+const member = (userId: string, role: string, extra: object = {}) =>
+  ({ id: `m-${userId}`, userId, workspaceId: 'w1', role, isOwner: role === 'Owner', isAdmin: role !== 'Member', email: `${userId}@x.io`, ...extra });
+const userPlan = (workspaces: number, used: number) => ({
+  plan: { key: 'free' },
+  entitlements: { planKey: 'free', values: { conversions: false, custom_domains: 1, workspaces, workspace_members: 2 } },
+  usage: { custom_domains: { used: 0, suspended: 0 }, workspaces: { used, suspended: 0 } },
+});
+const ownerEntitlements = (members: number | null, used: number, suspended = false) => ({
+  workspaceId: 'w1',
+  entitlements: { planKey: 'free', values: { conversions: false, custom_domains: 1, workspaces: 1, workspace_members: members } },
+  suspended,
+  memberUsage: { used, suspended: 0 },
+});
+
+const show = async () => {
+  render(<MemoryRouter><Workspaces /></MemoryRouter>);
+  await screen.findByRole('heading', { name: 'Alpha' });
+};
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  mockPlan = null;
+  api.workspaces.list.mockResolvedValue([ws('w1', 'Alpha'), ws('w2', 'Beta', { suspendedByPlan: true })]);
+  api.workspaces.getMembers.mockResolvedValue([member('me', 'Owner')]);
+  api.invitations.listPending.mockResolvedValue([]);
+  api.plans.forWorkspace.mockResolvedValue(ownerEntitlements(2, 0));
+});
+
+describe('creating workspaces', () => {
+  it('is locked at the plan limit, with an upgrade hint', async () => {
+    mockPlan = userPlan(1, 1);
+    await show();
+    expect(screen.getByRole('button', { name: /Create Workspace/ })).toBeDisabled();
+    expect(screen.getByRole('note')).toHaveTextContent('Your plan allows 1 workspace besides your personal one, and 1 are in use.');
+  });
+
+  it('is allowed below the limit', async () => {
+    mockPlan = userPlan(10, 1);
+    await show();
+    expect(screen.getByRole('button', { name: /Create Workspace/ })).toBeEnabled();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('suspended workspaces', () => {
+  it('are marked, and the Owner can swap one in place of an active one', async () => {
+    api.plans.swapWorkspace.mockResolvedValue(undefined);
+    await show();
+    expect(screen.getByText('Suspended by plan')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Make Beta active in place of'), { target: { value: 'w1' } });
+    await waitFor(() => expect(api.plans.swapWorkspace).toHaveBeenCalledWith('w2', 'w1'));
+    await waitFor(() => expect(mockRefreshEntitlements).toHaveBeenCalled());
+  });
+
+  it('marks a workspace where my own membership is suspended', async () => {
+    api.workspaces.list.mockResolvedValue([ws('w1', 'Alpha', { userRole: 'Member', membershipSuspended: true })]);
+    await show();
+    expect(screen.getByText('Suspended by plan')).toBeInTheDocument();
+  });
+});
+
+describe('members', () => {
+  const openMembers = async () => {
+    await show();
+    fireEvent.click(screen.getAllByRole('button', { name: /member/ })[0]);
+    return screen.findByText(/Members — Alpha/);
+  };
+
+  it('can invite while the Owner\'s plan has room', async () => {
+    await openMembers();
+    expect(await screen.findByText('Invite by email')).toBeInTheDocument();
+  });
+
+  it('locks inviting at the member limit, with an upgrade hint', async () => {
+    api.plans.forWorkspace.mockResolvedValue(ownerEntitlements(2, 2));
+    await openMembers();
+    expect(await screen.findByText(/allows 2 members and invitations, and 2 are in use/)).toBeInTheDocument();
+    expect(screen.queryByText('Invite by email')).toBeNull();
+  });
+
+  it('locks inviting in a suspended workspace', async () => {
+    api.plans.forWorkspace.mockResolvedValue(ownerEntitlements(null, 0, true));
+    await openMembers();
+    expect(await screen.findByText(/read-only/)).toBeInTheDocument();
+    expect(screen.queryByText('Invite by email')).toBeNull();
+  });
+
+  it('marks suspended members and lets the Owner swap them', async () => {
+    api.workspaces.getMembers.mockResolvedValue([
+      member('me', 'Owner'),
+      member('early', 'Member'),
+      member('late', 'Member', { suspendedByPlan: true }),
+    ]);
+    api.plans.swapMember.mockResolvedValue(undefined);
+    await openMembers();
+    const swap = await screen.findByLabelText('Restore late@x.io in place of');
+    // Beta's card, and the suspended member.
+    expect(screen.getAllByText('Suspended by plan')).toHaveLength(2);
+    fireEvent.change(swap, { target: { value: 'early' } });
+    await waitFor(() => expect(api.plans.swapMember).toHaveBeenCalledWith('w1', 'late', 'early'));
+  });
+});

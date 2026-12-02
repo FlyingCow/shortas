@@ -7,6 +7,8 @@ pub mod domains;
 pub mod health;
 pub mod invitations;
 pub mod notifications;
+pub mod plan_admin;
+pub mod plans;
 pub mod routes;
 pub mod user;
 pub mod users;
@@ -19,6 +21,8 @@ pub use domains::*;
 pub use health::*;
 pub use invitations::*;
 pub use notifications::*;
+pub use plan_admin::*;
+pub use plans::*;
 pub use routes::*;
 pub use user::*;
 pub use users::*;
@@ -70,6 +74,8 @@ pub fn api_routes(jwt_settings: JwtSettings) -> Router {
         .push(workspaces::workspaces_controller())
         .push(Router::with_path("workspaces/{id}").push(invitations::workspace_invitations_controller()))
         .push(Router::with_path("workspaces/{id}").push(conversions::conversions_controller()))
+        .push(plans::plans_controller())
+        .push(plan_admin::plan_admin_controller())
         .push(invitations::invitations_controller())
         .push(users::users_controller())
         .push(notifications::notifications_controller())

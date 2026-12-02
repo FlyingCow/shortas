@@ -36,12 +36,21 @@ pub struct WorkspaceDto {
     /// without an extra per-workspace members fetch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_role: Option<String>,
+    /// The Owner's plan allows fewer workspaces: read-only.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
+    /// The caller's own membership is suspended by the Owner's plan.
+    #[serde(default)]
+    pub membership_suspended: bool,
 }
 
 impl WorkspaceDto {
     pub fn from_entity(workspace: Workspace) -> Self {
         let is_system = workspace.is_system();
+        let suspended_by_plan = workspace.suspended_by_plan;
         Self {
+            suspended_by_plan,
+            membership_suspended: false,
             id: workspace.id.to_string(),
             name: workspace.name,
             description: workspace.description,
@@ -209,11 +218,15 @@ pub struct WorkspaceMemberDto {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The Owner's plan allows fewer members: no access until restored.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
 }
 
 impl WorkspaceMemberDto {
     pub fn from_entity(membership: UserWorkspace) -> Self {
         Self {
+            suspended_by_plan: membership.suspended_by_plan,
             id: membership.id.to_string(),
             user_id: membership.user_id.clone(),
             workspace_id: membership.workspace_id.to_string(),

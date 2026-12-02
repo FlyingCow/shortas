@@ -6,12 +6,14 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use crate::domain::entities::{ApiError, OutboxMessage, Result, Route, RouteStatus};
+use crate::domain::entities::{ApiError, BlockedReason, OutboxMessage, Result, Route, RouteDomain, RouteStatus};
 use crate::domain::traits::{
     DomainRepository, OutboxRepository, PaginatedResult, RouteFilters, RouteRepository,
     WorkspaceRepository,
 };
 use crate::infrastructure::http_clients::ClickRouterClient;
+
+use super::EntitlementService;
 
 /// Constants for link generation algorithm
 const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -39,6 +41,7 @@ pub struct RouteService {
     outbox_repo: Arc<dyn OutboxRepository>,
     click_router: Arc<ClickRouterClient>,
     workspace_repo: Arc<dyn WorkspaceRepository>,
+    entitlements: Arc<EntitlementService>,
 }
 
 impl RouteService {
@@ -48,6 +51,7 @@ impl RouteService {
         outbox_repo: Arc<dyn OutboxRepository>,
         click_router: Arc<ClickRouterClient>,
         workspace_repo: Arc<dyn WorkspaceRepository>,
+        entitlements: Arc<EntitlementService>,
     ) -> Self {
         Self {
             route_repo,
@@ -55,6 +59,7 @@ impl RouteService {
             outbox_repo,
             click_router,
             workspace_repo,
+            entitlements,
         }
     }
 
@@ -172,7 +177,7 @@ impl RouteService {
         let created = self.route_repo.create(&route).await?;
 
         // Propagate to click-router
-        self.propagate_route(&created, &domain.name).await?;
+        self.propagate_route(&created, &domain).await?;
 
         // Queue for search indexing
         let outbox_msg = OutboxMessage::index_route(created.id);
@@ -214,7 +219,7 @@ impl RouteService {
         // Get domain for propagation (non-blocking - log errors but don't fail the request)
         if let Some(domain_id) = saved.domain_id {
             if let Ok(Some(domain)) = self.domain_repo.get_by_id(domain_id).await {
-                if let Err(e) = self.propagate_route(&saved, &domain.name).await {
+                if let Err(e) = self.propagate_route(&saved, &domain).await {
                     warn!(route_id = %saved.id, error = %e, "Failed to propagate route to click-router");
                 }
             }
@@ -253,7 +258,7 @@ impl RouteService {
 
         if let Some(domain_id) = saved.domain_id {
             if let Ok(Some(domain)) = self.domain_repo.get_by_id(domain_id).await {
-                if let Err(e) = self.propagate_route(&saved, &domain.name).await {
+                if let Err(e) = self.propagate_route(&saved, &domain).await {
                     warn!(route_id = %saved.id, error = %e, "Failed to propagate safety status to click-router");
                 }
             }
@@ -327,7 +332,7 @@ impl RouteService {
         for route in &created {
             if let Some(domain_id) = route.domain_id {
                 if let Ok(Some(domain)) = self.domain_repo.get_by_id(domain_id).await {
-                    let _ = self.propagate_route(route, &domain.name).await;
+                    let _ = self.propagate_route(route, &domain).await;
                 }
             }
 
@@ -358,7 +363,7 @@ impl RouteService {
         for route in &updated {
             if let Some(domain_id) = route.domain_id {
                 if let Ok(Some(domain)) = self.domain_repo.get_by_id(domain_id).await {
-                    let _ = self.propagate_route(route, &domain.name).await;
+                    let _ = self.propagate_route(route, &domain).await;
                 }
             }
 
@@ -435,7 +440,7 @@ impl RouteService {
         // Propagate to click-router
         if let Some(domain_id) = saved.domain_id {
             if let Ok(Some(domain)) = self.domain_repo.get_by_id(domain_id).await {
-                self.propagate_route(&saved, &domain.name).await?;
+                self.propagate_route(&saved, &domain).await?;
             }
         }
 
@@ -554,14 +559,28 @@ impl RouteService {
 
     /// Only the literal creator or a workspace Owner/Admin may mutate a route.
     /// A plain workspace Member ("User" in the UI) has view-only/stats access.
+    /// Also refused while the route's workspace is suspended by plan.
     async fn validate_write_access(&self, route: &Route, user_id: &str) -> Result<()> {
-        if route.properties.owner_id.as_deref() == Some(user_id) {
-            return Ok(());
+        if route.properties.owner_id.as_deref() != Some(user_id)
+            && !self.has_workspace_admin_access(route, user_id).await
+        {
+            return Err(ApiError::forbidden());
         }
-        if self.has_workspace_admin_access(route, user_id).await {
+        self.require_writable(route).await
+    }
+
+    /// A workspace suspended by its Owner's plan is read-only; its routes
+    /// keep redirecting.
+    async fn require_writable(&self, route: &Route) -> Result<()> {
+        let Some(workspace_id) = route.properties.workspace_id.as_deref().and_then(|w| Uuid::parse_str(w).ok()) else {
             return Ok(());
+        };
+        match self.workspace_repo.get_by_id(workspace_id).await? {
+            Some(workspace) if workspace.suspended_by_plan => {
+                Err(self.entitlements.workspace_suspended(workspace_id).await)
+            }
+            _ => Ok(()),
         }
-        Err(ApiError::forbidden())
     }
 
     async fn has_workspace_membership(&self, route: &Route, user_id: &str) -> bool {
@@ -608,7 +627,7 @@ impl RouteService {
         };
         route.properties.workspace_id = Some(target.to_string());
         if current == Some(target) || self.has_workspace_admin_access(route, user_id).await {
-            return Ok(());
+            return self.require_writable(route).await;
         }
         Err(ApiError::forbidden())
     }
@@ -640,6 +659,7 @@ impl RouteService {
         if !membership.is_admin() {
             return Err(ApiError::forbidden());
         }
+        self.require_writable(route).await?;
         if membership.is_owner() {
             return Ok(user_id.to_string());
         }
@@ -652,13 +672,14 @@ impl RouteService {
     }
 
     /// Propagate route to click-router.
-    async fn propagate_route(&self, route: &Route, domain_name: &str) -> Result<()> {
+    async fn propagate_route(&self, route: &Route, domain: &RouteDomain) -> Result<()> {
+        let domain_name = domain.name.as_str();
         let mut route = route.clone();
         // Coverage can change while the route is being sent. Send it again
         // then, so the router never keeps the older value.
         for _ in 0..3 {
             // Build route family for conditional routes
-            for r in route.clone().build_family() {
+            for r in served(&route, domain).build_family() {
                 self.click_router
                     .upsert_route(domain_name, &r)
                     .await
@@ -673,6 +694,31 @@ impl RouteService {
         }
 
         Ok(())
+    }
+
+    /// Re-send every route on a domain, as it should now be served: after
+    /// the domain's plan suspension changed.
+    pub async fn sync_domain_routes(&self, domain_id: Uuid) -> Result<()> {
+        const PAGE: i32 = 200;
+        let Some(domain) = self.domain_repo.get_by_id(domain_id).await? else {
+            return Ok(());
+        };
+        let mut page = 1;
+        loop {
+            let filters = RouteFilters { domain_id: Some(domain_id), ..Default::default() };
+            let routes = self.route_repo.list(page, PAGE, filters).await?.items;
+            let batch: Vec<Route> = routes.iter().flat_map(|r| served(r, &domain).build_family()).collect();
+            if !batch.is_empty() {
+                self.click_router
+                    .bulk_upsert(&domain.name, &batch)
+                    .await
+                    .map_err(|e| ApiError::external_service(e.to_string()))?;
+            }
+            if (routes.len() as i32) < PAGE {
+                return Ok(());
+            }
+            page += 1;
+        }
     }
 
     /// Send changed conversion coverage to the router, one page of routes
@@ -723,7 +769,7 @@ impl RouteService {
         // The route may be edited or deleted meanwhile; don't leave the
         // router with what was read here.
         for _ in 0..3 {
-            self.propagate_route(&route, &domain.name).await?;
+            self.propagate_route(&route, &domain).await?;
             match self.route_repo.get_by_id(id).await? {
                 Some(current) if current == route => break,
                 Some(current) => route = current,
@@ -757,6 +803,20 @@ fn check_not_reserved(route: &Route) -> Result<()> {
     }
     Ok(())
 }
+
+/// The route as the router should serve it: blocked while its domain is
+/// suspended by plan. The stored status is left alone, so a user's unblock
+/// cannot lift the suspension and a restore keeps any safety block.
+fn served(route: &Route, domain: &RouteDomain) -> Route {
+    let mut route = route.clone();
+    if domain.suspended_by_plan {
+        route.status = RouteStatus::Blocked(BlockedReason::Reasoned(PLAN_BLOCK_REASON.to_string()));
+    }
+    route
+}
+
+/// Shown by the router's blocked page for routes on a suspended domain.
+pub const PLAN_BLOCK_REASON: &str = "plan";
 
 #[cfg(test)]
 mod tests {
@@ -819,6 +879,7 @@ mod tests {
             Arc::new(outbox_repo),
             ok_click_router().await,
             Arc::new(workspace_repo),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
         )
     }
 
@@ -1131,6 +1192,7 @@ mod tests {
         outbox_repo.expect_create().times(2).returning(|m| Ok(m.clone()));
 
         let mut workspace_repo = MockWorkspaceRepository::new();
+        workspace_repo.expect_get_by_id().returning(|id| Ok(Some(crate::domain::entities::Workspace { id, ..Default::default() })));
         let admin_membership = UserWorkspace::new("admin-1".to_string(), workspace_id, "Admin".to_string());
         workspace_repo
             .expect_get_membership()
@@ -1306,6 +1368,7 @@ mod tests {
             let mut outbox = MockOutboxRepository::new();
             outbox.expect_create().returning(|m| Ok(m.clone()));
             let mut workspaces = MockWorkspaceRepository::new();
+            workspaces.expect_get_by_id().returning(|id| Ok(Some(crate::domain::entities::Workspace { id, ..Default::default() })));
             workspaces.expect_get_membership().returning(move |id, user| {
                 assert_eq!(id, to);
                 Ok(role.map(|r| UserWorkspace::new(user.to_string(), id, r.to_string())))
@@ -1331,10 +1394,11 @@ mod tests {
             Arc::new(MockOutboxRepository::new()),
             Arc::new(ClickRouterClient::new(&ClickRouterSettings { base_url: server.uri(), timeout_ms: 5000 }).unwrap()),
             Arc::new(MockWorkspaceRepository::new()),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
         );
         let mut route = in_workspace(Uuid::new_v4(), "u");
         route.properties.route_id = Some(route.id.to_string());
-        svc.propagate_route(&route, "example.com").await.unwrap();
+        svc.propagate_route(&route, &sample_domain("u")).await.unwrap();
 
         let sent: Vec<bool> = server.received_requests().await.unwrap().iter()
             .map(|r| r.body_json::<serde_json::Value>().unwrap()["properties"]["trackConversions"] == true)
@@ -1362,6 +1426,7 @@ mod tests {
             Arc::new(MockOutboxRepository::new()),
             Arc::new(ClickRouterClient::new(&ClickRouterSettings { base_url: server.uri(), timeout_ms: 5000 }).unwrap()),
             Arc::new(MockWorkspaceRepository::new()),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
         );
         assert_eq!(svc.send_pending_coverage(Uuid::nil()).await.unwrap(), CoverageProgress::Stalled(ids[4]));
     }
@@ -1387,5 +1452,136 @@ mod tests {
             };
             assert_eq!(saved.link, "sale-é");
         }
+    }
+
+    // --- plan suspension of domains ---
+
+    fn suspended_domain() -> RouteDomain {
+        RouteDomain { suspended_by_plan: true, ..sample_domain("u") }
+    }
+
+    async fn sent_statuses(server: &MockServer) -> Vec<String> {
+        server.received_requests().await.unwrap().iter()
+            .flat_map(|r| {
+                let body: serde_json::Value = r.body_json().unwrap();
+                match body {
+                    serde_json::Value::Array(items) => items,
+                    one => vec![one],
+                }
+            })
+            .map(|r| r["status"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn served_blocks_only_on_suspended_domains_and_keeps_stored_status() {
+        let mut spam = route_with_domain(Uuid::new_v4(), "a");
+        spam.status = RouteStatus::Blocked(BlockedReason::Reasoned("spam".into()));
+        assert_eq!(served(&spam, &sample_domain("u")).status, spam.status, "a restore keeps safety blocks");
+        let active = route_with_domain(Uuid::new_v4(), "b");
+        assert_eq!(served(&active, &sample_domain("u")).status, RouteStatus::Active);
+        assert!(!served(&active, &suspended_domain()).status.is_active());
+        assert_eq!(active.status, RouteStatus::Active, "the stored route is untouched");
+    }
+
+    #[tokio::test]
+    async fn unblock_on_a_suspended_domain_still_sends_blocked() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let mut blocked = in_workspace(Uuid::new_v4(), "u");
+        blocked.status = RouteStatus::Blocked(BlockedReason::Reasoned("spam".into()));
+        let mut route_repo = MockRouteRepository::new();
+        let found = blocked.clone();
+        route_repo.expect_get_by_id().returning(move |_| Ok(Some(found.clone())));
+        route_repo.expect_update().returning(|r| Ok(r.clone()));
+        route_repo.expect_mark_coverage_sent().returning(|_, _| Ok(None));
+        let mut domain_repo = MockDomainRepository::new();
+        domain_repo.expect_get_by_id().returning(|_| Ok(Some(suspended_domain())));
+        let mut workspaces = MockWorkspaceRepository::new();
+        workspaces.expect_get_by_id().returning(|id| Ok(Some(crate::domain::entities::Workspace { id, ..Default::default() })));
+        workspaces.expect_get_membership().returning(|w, u| Ok(Some(UserWorkspace::new(u.into(), w, "Owner".into()))));
+        let svc = RouteService::new(
+            Arc::new(route_repo),
+            Arc::new(domain_repo),
+            Arc::new(MockOutboxRepository::new()),
+            Arc::new(ClickRouterClient::new(&ClickRouterSettings { base_url: server.uri(), timeout_ms: 5000 }).unwrap()),
+            Arc::new(workspaces),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
+        );
+        let saved = svc.unblock(blocked.id, "u").await.unwrap();
+        assert_eq!(saved.status, RouteStatus::Active, "the user's unblock is stored");
+        assert_eq!(sent_statuses(&server).await, ["Blocked"], "but the router still blocks it");
+    }
+
+    #[tokio::test]
+    async fn sync_domain_routes_resends_every_page() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let mut route_repo = MockRouteRepository::new();
+        route_repo.expect_list().returning(|page, size, filters| {
+            assert!(filters.domain_id.is_some());
+            let n = if page == 1 { size } else { 3 };
+            let items = (0..n).map(|i| route_with_domain(Uuid::new_v4(), &format!("l{page}-{i}"))).collect();
+            Ok(PaginatedResult { items, total_count: (size + 3) as i64, page, page_size: size })
+        });
+        let mut domain_repo = MockDomainRepository::new();
+        domain_repo.expect_get_by_id().returning(|_| Ok(Some(suspended_domain())));
+        let svc = RouteService::new(
+            Arc::new(route_repo),
+            Arc::new(domain_repo),
+            Arc::new(MockOutboxRepository::new()),
+            Arc::new(ClickRouterClient::new(&ClickRouterSettings { base_url: server.uri(), timeout_ms: 5000 }).unwrap()),
+            Arc::new(MockWorkspaceRepository::new()),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
+        );
+        svc.sync_domain_routes(Uuid::new_v4()).await.unwrap();
+        let statuses = sent_statuses(&server).await;
+        assert_eq!(statuses.len(), 203);
+        assert!(statuses.iter().all(|s| s == "Blocked"));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2, "sent in two batches");
+    }
+
+    #[tokio::test]
+    async fn suspended_workspace_is_read_only() {
+        use crate::domain::entities::{EntitlementKey, EntitlementValue, ErrorCode, Plan, ResourceUsage, Workspace};
+        use crate::domain::traits::{MockPlanRepository, UserPlan};
+
+        let workspace = Uuid::new_v4();
+        let existing = in_workspace(workspace, "owner");
+        let mut route_repo = MockRouteRepository::new();
+        let found = existing.clone();
+        route_repo.expect_get_by_id().returning(move |_| Ok(Some(found.clone())));
+        let mut workspaces = MockWorkspaceRepository::new();
+        workspaces.expect_get_membership().returning(|w, u| Ok(Some(UserWorkspace::new(u.into(), w, "Admin".into()))));
+        workspaces.expect_get_by_id().returning(|id| Ok(Some(Workspace { id, suspended_by_plan: true, ..Default::default() })));
+        workspaces.expect_user_has_access().returning(|_, _| Ok(true));
+        workspaces.expect_get_owner_user_id().returning(|_| Ok(Some("owner".into())));
+        let workspaces: Arc<dyn WorkspaceRepository> = Arc::new(workspaces);
+        let mut plans = MockPlanRepository::new();
+        plans.expect_user_plan().returning(|_| Ok(Some(UserPlan {
+            plan: Plan {
+                id: Uuid::nil(), key: "free".into(), name: "Free".into(), price: None, is_default: true,
+                entitlements: [(EntitlementKey::Workspaces, EntitlementValue::Limit(Some(1)))].into(),
+                created_at: chrono::Utc::now(), updated_at: chrono::Utc::now(),
+            },
+            grants: vec![],
+        })));
+        plans.expect_workspace_usage().returning(|_| Ok(ResourceUsage { used: 2, suspended: 1 }));
+        let svc = RouteService::new(
+            Arc::new(route_repo),
+            Arc::new(MockDomainRepository::new()),
+            Arc::new(MockOutboxRepository::new()),
+            ok_click_router().await,
+            workspaces.clone(),
+            Arc::new(EntitlementService::new(Arc::new(plans), workspaces)),
+        );
+
+        let err = svc.update(existing.id, existing.clone(), "admin").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        let denial = err.entitlement.unwrap();
+        assert_eq!((denial.key.as_str(), denial.usage), ("workspaces", Some(2)));
+        assert_eq!(svc.delete(existing.id, "admin").await.unwrap_err().code, ErrorCode::UpgradeRequired);
+        // Reading still works.
+        svc.get_by_id(existing.id, "admin").await.unwrap();
     }
 }

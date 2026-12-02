@@ -87,6 +87,10 @@ pub struct RouteDomain {
     /// Last update timestamp.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
+    /// Set when the owner's plan no longer covers this domain: its routes
+    /// are served as blocked, whatever their own status.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
 }
 
 impl RouteDomain {
@@ -167,6 +171,9 @@ pub struct Workspace {
     pub created_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
+    /// Set when the Owner's plan no longer covers this workspace.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
 }
 
 impl Workspace {
@@ -200,6 +207,9 @@ pub struct UserWorkspace {
     pub role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined_at: Option<DateTime<Utc>>,
+    /// Set when the Owner's plan no longer covers this membership.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
 }
 
 impl UserWorkspace {
@@ -211,6 +221,7 @@ impl UserWorkspace {
             workspace_id,
             role,
             joined_at: Some(Utc::now()),
+            suspended_by_plan: false,
         }
     }
 

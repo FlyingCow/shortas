@@ -26,6 +26,8 @@ import Footer from './Footer';
 import Logo from './Logo';
 import NotificationBell from './NotificationBell';
 import './DesignSystem.css';
+import { useEntitlement } from '../hooks/useEntitlement';
+import { LockMark } from './plans/PlanHints';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -55,13 +57,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     })),
   ];
 
-  const navigation = [
+  const conversionsLocked = useEntitlement('conversions').locked;
+  const navigation: { name: string; href: string; icon: typeof Home; locked?: boolean }[] = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
     { name: 'Routes', href: '/routes', icon: LinkIcon },
     { name: 'Domains', href: '/domains', icon: Globe },
     { name: 'Workspaces', href: '/workspaces', icon: Briefcase },
     { name: 'Clickstream', href: '/clickstream', icon: Activity },
-    { name: 'Conversions', href: '/conversions', icon: Target },
+    { name: 'Conversions', href: '/conversions', icon: Target, locked: conversionsLocked },
   ];
 
   const isActive = (path: string) =>
@@ -181,6 +184,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 >
                   <Icon size={18} />
                   <span className="sidebar-nav-label">{item.name}</span>
+                  {item.locked && <LockMark entitlement="conversions" />}
                 </Link>
               );
             })}

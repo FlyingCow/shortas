@@ -15,6 +15,8 @@ pub enum ErrorCode {
     Forbidden,
     /// 404 Not Found - Resource doesn't exist.
     NotFound,
+    /// 402 Payment Required - The owner's plan does not allow this.
+    UpgradeRequired,
     /// 409 Conflict - Resource already exists or state conflict.
     Conflict,
     /// 422 Unprocessable Entity - Semantic validation failure.
@@ -35,6 +37,7 @@ impl ErrorCode {
         match self {
             ErrorCode::ValidationError => 400,
             ErrorCode::Unauthorized => 401,
+            ErrorCode::UpgradeRequired => 402,
             ErrorCode::Forbidden => 403,
             ErrorCode::NotFound => 404,
             ErrorCode::Conflict => 409,
@@ -51,6 +54,7 @@ impl ErrorCode {
         match self {
             ErrorCode::ValidationError => "VALIDATION_ERROR",
             ErrorCode::Unauthorized => "UNAUTHORIZED",
+            ErrorCode::UpgradeRequired => "UPGRADE_REQUIRED",
             ErrorCode::Forbidden => "FORBIDDEN",
             ErrorCode::NotFound => "NOT_FOUND",
             ErrorCode::Conflict => "CONFLICT",
@@ -71,6 +75,23 @@ pub struct ApiError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    /// Set on `UpgradeRequired`: which entitlement refused the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement: Option<Box<EntitlementDenial>>,
+}
+
+/// The entitlement behind an `UpgradeRequired` error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EntitlementDenial {
+    /// Entitlement key, e.g. `custom_domains`.
+    pub key: String,
+    /// The owner's value: true/false for flags, a number or null (unlimited) for limits.
+    #[salvo(schema(value_type = Object))]
+    pub value: serde_json::Value,
+    /// Current usage, for limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<u64>,
 }
 
 impl ApiError {
@@ -80,6 +101,7 @@ impl ApiError {
             code,
             message: message.into(),
             details: None,
+            entitlement: None,
         }
     }
 
@@ -89,6 +111,19 @@ impl ApiError {
             code,
             message: message.into(),
             details: Some(details.into()),
+            entitlement: None,
+        }
+    }
+
+    /// The owner's plan does not allow this action.
+    pub fn upgrade_required(key: &str, value: serde_json::Value, usage: Option<u64>) -> Self {
+        let message = match usage {
+            Some(usage) => format!("The plan's '{key}' limit ({value}) is reached ({usage} in use)"),
+            None => format!("The plan does not include '{key}'"),
+        };
+        Self {
+            entitlement: Some(Box::new(EntitlementDenial { key: key.to_string(), value, usage })),
+            ..Self::new(ErrorCode::UpgradeRequired, message)
         }
     }
 
@@ -180,6 +215,7 @@ mod tests {
     fn test_error_code_status() {
         assert_eq!(ErrorCode::ValidationError.status_code(), 400);
         assert_eq!(ErrorCode::Forbidden.status_code(), 403);
+        assert_eq!(ErrorCode::UpgradeRequired.status_code(), 402);
         assert_eq!(ErrorCode::NotFound.status_code(), 404);
         assert_eq!(ErrorCode::InternalError.status_code(), 500);
     }

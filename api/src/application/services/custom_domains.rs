@@ -13,12 +13,16 @@ use crate::domain::traits::{DomainRepository, OutboxRepository};
 /// challenge value is computed from the name and `owner_email` and stored;
 /// the email itself is not stored. Fails when the user has no email, since
 /// the value could not stay the same across re-adds without it.
+///
+/// `limit` is the owner's `custom_domains` entitlement (`None` = unlimited);
+/// it is checked in the same transaction as the insert.
 pub async fn create_user_domain(
     domains: &dyn DomainRepository,
     dto: CreateDomainDto,
     owner_id: &str,
     owner_email: Option<&str>,
     txt_secret: &str,
+    limit: Option<u64>,
 ) -> Result<RouteDomain> {
     let email = owner_email.map(str::trim).filter(|e| !e.is_empty()).ok_or_else(|| {
         ApiError::validation("Your account has no email address, which is required to add a custom domain")
@@ -37,7 +41,7 @@ pub async fn create_user_domain(
     domain.name = name;
     domain.txt_challenge_value = Some(txt_challenge_value(txt_secret, &domain.name, email));
 
-    domains.create(&domain).await
+    domains.create_limited(&domain, limit).await
 }
 
 /// Delete a domain and queue its removal from domain-verifier, so it is no
@@ -74,7 +78,7 @@ mod tests {
         repo.expect_name_exists()
             .returning(move |name| Ok(existing.iter().any(|e| e.eq_ignore_ascii_case(name))));
         let c = created.clone();
-        repo.expect_create().returning(move |d| {
+        repo.expect_create_limited().returning(move |d, _| {
             c.lock().unwrap().push(d.clone());
             Ok(d.clone())
         });
@@ -84,7 +88,7 @@ mod tests {
     #[tokio::test]
     async fn stores_normalized_name_and_challenge_value() {
         let (repo, created) = repo(&[]);
-        let domain = create_user_domain(&repo, dto("Go.Example.com."), "u1", Some("a@example.com"), SECRET)
+        let domain = create_user_domain(&repo, dto("Go.Example.com."), "u1", Some("a@example.com"), SECRET, None)
             .await
             .unwrap();
 
@@ -100,20 +104,33 @@ mod tests {
     #[tokio::test]
     async fn same_email_gets_same_value_for_a_different_account() {
         let (repo, _) = repo(&[]);
-        let first = create_user_domain(&repo, dto("go.example.com"), "u1", Some("a@example.com"), SECRET)
+        let first = create_user_domain(&repo, dto("go.example.com"), "u1", Some("a@example.com"), SECRET, None)
             .await
             .unwrap();
-        let second = create_user_domain(&repo, dto("go.example.com"), "u2", Some("a@example.com"), SECRET)
+        let second = create_user_domain(&repo, dto("go.example.com"), "u2", Some("a@example.com"), SECRET, None)
             .await
             .unwrap();
         assert_eq!(first.txt_challenge_value, second.txt_challenge_value);
     }
 
     #[tokio::test]
+    async fn passes_the_plan_limit_to_the_repository() {
+        let mut repo = MockDomainRepository::new();
+        repo.expect_name_exists().returning(|_| Ok(false));
+        repo.expect_create_limited()
+            .withf(|_, limit| *limit == Some(3))
+            .times(1)
+            .returning(|d, _| Ok(d.clone()));
+        create_user_domain(&repo, dto("go.example.com"), "u1", Some("a@example.com"), SECRET, Some(3))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn rejects_user_without_email() {
         for email in [None, Some(""), Some("  ")] {
             let (repo, created) = repo(&[]);
-            let err = create_user_domain(&repo, dto("go.example.com"), "u1", email, SECRET)
+            let err = create_user_domain(&repo, dto("go.example.com"), "u1", email, SECRET, None)
                 .await
                 .unwrap_err();
             assert_eq!(err.code, ErrorCode::ValidationError);
@@ -125,7 +142,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_another_form_of_an_existing_name() {
         let (repo, created) = repo(&["shortas.space"]);
-        let err = create_user_domain(&repo, dto("Shortas.Space."), "u1", Some("a@example.com"), SECRET)
+        let err = create_user_domain(&repo, dto("Shortas.Space."), "u1", Some("a@example.com"), SECRET, None)
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Conflict);
@@ -135,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_empty_name() {
         let (repo, created) = repo(&[]);
-        let err = create_user_domain(&repo, dto(" . "), "u1", Some("a@example.com"), SECRET)
+        let err = create_user_domain(&repo, dto(" . "), "u1", Some("a@example.com"), SECRET, None)
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::ValidationError);
@@ -145,7 +162,7 @@ mod tests {
     #[tokio::test]
     async fn does_not_store_the_email() {
         let (repo, _) = repo(&[]);
-        let domain = create_user_domain(&repo, dto("go.example.com"), "u1", Some("a@example.com"), SECRET)
+        let domain = create_user_domain(&repo, dto("go.example.com"), "u1", Some("a@example.com"), SECRET, None)
             .await
             .unwrap();
         let stored = serde_json::to_string(&domain).unwrap();

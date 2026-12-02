@@ -5352,3 +5352,15 @@ body.nav-drawer-open {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== PLANS ===== */
+.upgrade-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+.plan-lock {
+  margin-left: auto;
+  opacity: 0.7;
+}

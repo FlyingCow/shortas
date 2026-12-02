@@ -137,6 +137,7 @@ mod tests {
                 .unwrap(),
             ),
             Arc::new(MockWorkspaceRepository::new()),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
         ));
         let mut conversions = MockConversionRepository::new();
         let f = finished.clone();

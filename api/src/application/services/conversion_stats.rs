@@ -373,6 +373,7 @@ mod tests {
                 Arc::new(MockDomainRepository::new()),
                 Arc::new(MockCertificateLookup::new()),
                 CoverageSignal::default(),
+                crate::application::services::entitlement_service::tests::no_entitlements(),
             ));
             let calls: Calls = Arc::default();
             let recorded = calls.clone();

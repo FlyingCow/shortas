@@ -1,8 +1,8 @@
 # api
 
-The dashboard's backend. It owns workspaces, members, invitations, domains, notifications and the user's view of their routes (PostgreSQL), plus route search (Elasticsearch). Route writes go to `click-router-api` and analytics reads go to `click-aggregator-api`. An outbox publishes events (search indexing, notifications) to RabbitMQ in the same transaction as the change that caused them.
+The dashboard's backend. It owns workspaces, members, invitations, domains, plans, notifications and the user's view of their routes (PostgreSQL), plus route search (Elasticsearch). Route writes go to `click-router-api` and analytics reads go to `click-aggregator-api`. An outbox publishes events (search indexing, notifications) to RabbitMQ in the same transaction as the change that caused them.
 
-See [Architecture → Management path](https://shortas.work/architecture/#management-path) and the [API overview](https://shortas.work/api/).
+See [Architecture → Management path](https://shortas.work/architecture/#management-path) and the [API overview](https://shortas.work/api/), which also covers [plans and entitlements](https://shortas.work/api/#plans): the API is the only place they are enforced.
 
 ## Run
 

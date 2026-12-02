@@ -30,11 +30,14 @@ pub struct DomainDto {
     pub txt_challenge_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+    /// The owner's plan allows fewer domains: its links are served as blocked.
+    pub suspended_by_plan: bool,
 }
 
 impl DomainDto {
     pub fn from_entity(domain: RouteDomain) -> Self {
         Self {
+            suspended_by_plan: domain.suspended_by_plan,
             id: domain.id.to_string(),
             name: domain.name,
             owner_id: domain.owner_id,

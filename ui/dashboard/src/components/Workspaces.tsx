@@ -7,12 +7,17 @@ import {
   UserWorkspaceDto,
   UserSearchResultDto,
   InvitationDto,
+  WorkspaceEntitlementsDto,
 } from '../services/api';
 import { useAlert } from '../contexts/AlertContext';
 import { getUserInfo } from '../config/keycloak';
 import Dropdown from './Dropdown';
 import LoadingSpinner from './LoadingSpinner';
 import './DesignSystem.css';
+import { useEntitlement } from '../hooks/useEntitlement';
+import { hasRoom } from '../utils/plans';
+import { LockMark, SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from './plans/PlanHints';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 
 // Workspace-specific widgets with no shared DesignSystem.css equivalent —
 // everything else (page header, toolbar, search box, card, badge, modal,
@@ -468,6 +473,16 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
   const [showSuggestions, setShowSuggestions] = useState(false);
   const comboboxRef = useRef<HTMLDivElement>(null);
 
+  const [entitlements, setEntitlements] = useState<WorkspaceEntitlementsDto | null>(null);
+  const loadEntitlements = useCallback(async () => {
+    try {
+      setEntitlements(await apiService.plans.forWorkspace(workspace.id));
+    } catch {
+      setEntitlements(null); // Display only: the API still enforces.
+    }
+  }, [workspace.id]);
+  useEffect(() => { loadEntitlements(); }, [loadEntitlements]);
+
   const loadMembers = useCallback(async () => {
     try {
       setLoading(true);
@@ -552,7 +567,7 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
     setBusyUserId(member.userId);
     try {
       await apiService.workspaces.removeMember(workspace.id, member.userId);
-      await loadMembers();
+      await Promise.all([loadMembers(), loadEntitlements()]);
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Failed to remove member', 'error');
     } finally {
@@ -577,7 +592,7 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
       setInviteEmail('');
       setInviteRole('Member');
       setShowSuggestions(false);
-      await loadPendingInvitations();
+      await Promise.all([loadPendingInvitations(), loadEntitlements()]);
       showToast(`Invitation sent to ${email}`, 'success');
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Failed to send invitation', 'error');
@@ -596,7 +611,7 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
     setBusyInvitationId(invitation.id);
     try {
       await apiService.invitations.revoke(workspace.id, invitation.id);
-      await loadPendingInvitations();
+      await Promise.all([loadPendingInvitations(), loadEntitlements()]);
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Failed to revoke invitation', 'error');
     } finally {
@@ -604,8 +619,27 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
     }
   };
 
+  /** Restore a suspended member's access in place of an active one. */
+  const handleSwap = async (member: UserWorkspaceDto, withUserId: string) => {
+    setBusyUserId(member.userId);
+    try {
+      await apiService.plans.swapMember(workspace.id, member.userId, withUserId);
+      showToast('Access restored. The member you chose is now suspended.', 'success');
+      await Promise.all([loadMembers(), loadEntitlements()]);
+    } catch (err: any) {
+      showToast(err.response?.data?.message || 'Failed to swap members', 'error');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
   const formatDate = (iso?: string) =>
     iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Unknown';
+
+  const suspended = entitlements?.suspended ?? !!workspace.suspendedByPlan;
+  const memberRoom = !entitlements
+    || hasRoom(entitlements.entitlements.values, 'workspace_members', entitlements.memberUsage.used);
+  const activeMembers = members.filter((m) => m.role !== 'Owner' && !m.suspendedByPlan);
 
   const trimmedInviteEmail = inviteEmail.trim();
   const inviteEmailHasError = trimmedInviteEmail.length > 0 && !isValidEmail(trimmedInviteEmail);
@@ -645,6 +679,21 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
                       </span>
                       <span className="wm-joined">Joined {formatDate(member.joinedAt)}</span>
                     </div>
+                    {member.suspendedByPlan && <SuspendedBadge title="No access: the Owner's plan allows fewer members." />}
+                    {member.suspendedByPlan && isOwnerViewer && activeMembers.length > 0 && (
+                      <select
+                        className="form-control form-control-sm wm-swap"
+                        aria-label={`Restore ${displayName} in place of`}
+                        value=""
+                        disabled={isBusy}
+                        onChange={(e) => e.target.value && handleSwap(member, e.target.value)}
+                      >
+                        <option value="">Swap with…</option>
+                        {activeMembers.map((m) => (
+                          <option key={m.userId} value={m.userId}>{m.email || m.userId}</option>
+                        ))}
+                      </select>
+                    )}
                     {member.role === 'Owner' ? (
                       <span className="badge badge-secondary">Owner</span>
                     ) : canManage ? (
@@ -703,7 +752,14 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
             </>
           )}
 
-          {canManage && (
+          {canManage && suspended && <SuspendedWorkspaceHint />}
+          {canManage && !suspended && !memberRoom && entitlements && (
+            <UpgradeHint
+              entitlement="workspace_members"
+              message={`The Owner's plan allows ${entitlements.entitlements.values.workspace_members} members and invitations, and ${entitlements.memberUsage.used} are in use.`}
+            />
+          )}
+          {canManage && !suspended && memberRoom && (
             <div className="wm-add-row">
               <div className="wm-combobox" ref={comboboxRef}>
                 <label className="form-label">Invite by email</label>
@@ -777,6 +833,8 @@ const Workspaces: React.FC = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState<WorkspaceDto | undefined>();
   const [membersWorkspace, setMembersWorkspace] = useState<WorkspaceDto | undefined>();
+  const workspaceLimit = useEntitlement('workspaces');
+  const { refreshEntitlements } = useWorkspace();
 
   const loadWorkspaces = useCallback(async () => {
     try {
@@ -820,7 +878,7 @@ const Workspaces: React.FC = () => {
     } else {
       await apiService.workspaces.create(data);
     }
-    await loadWorkspaces();
+    await Promise.all([loadWorkspaces(), refreshEntitlements?.()]);
   };
 
   const handleDelete = async (ws: WorkspaceDto) => {
@@ -832,7 +890,7 @@ const Workspaces: React.FC = () => {
     if (!confirmed) return;
     try {
       await apiService.workspaces.delete(ws.id);
-      await loadWorkspaces();
+      await Promise.all([loadWorkspaces(), refreshEntitlements?.()]);
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Failed to delete workspace', 'error');
     }
@@ -852,10 +910,36 @@ const Workspaces: React.FC = () => {
   const formatDate = (iso?: string) =>
     iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Unknown';
 
+  // Owned, non-personal workspaces the plan keeps active: what a suspended one can swap with.
+  const activeOwned = workspaces.filter((ws) => !ws.isSystem && ws.userRole === 'Owner' && !ws.suspendedByPlan);
+
+  const handleSwap = async (ws: WorkspaceDto, withId: string) => {
+    try {
+      await apiService.plans.swapWorkspace(ws.id, withId);
+      showToast(`"${ws.name}" is active again. The workspace you chose is now read-only.`, 'success');
+      await Promise.all([loadWorkspaces(), refreshEntitlements?.()]);
+    } catch (err: any) {
+      showToast(err.response?.data?.message || 'Failed to swap workspaces', 'error');
+    }
+  };
+
+  const createButton = (
+    <button
+      className="btn btn-primary btn-sm"
+      onClick={handleCreate}
+      disabled={workspaceLimit.locked}
+      title={workspaceLimit.locked ? 'Your plan allows no more workspaces' : undefined}
+    >
+      <Plus size={16} />
+      Create Workspace
+      {workspaceLimit.locked && <LockMark entitlement="workspaces" />}
+    </button>
+  );
+
   const renderCard = (ws: WorkspaceDto) => {
     const isSystem = ws.isSystem;
     const myMembership = myMemberships[ws.id];
-    const canEdit = !isSystem && (myMembership?.isOwner || myMembership?.isAdmin);
+    const canEdit = !isSystem && !ws.suspendedByPlan && (myMembership?.isOwner || myMembership?.isAdmin);
     const canDelete = !isSystem && myMembership?.isOwner;
     const memberCount = memberCounts[ws.id];
 
@@ -870,6 +954,8 @@ const Workspaces: React.FC = () => {
               <h3 className="ws-name">{ws.name}</h3>
               {isSystem && <span className="badge badge-primary">System</span>}
               {myMembership?.role && <span className="badge badge-secondary">{roleLabel(myMembership.role)}</span>}
+              {ws.suspendedByPlan && <SuspendedBadge title="Read-only: the Owner's plan allows fewer workspaces." />}
+              {ws.membershipSuspended && <SuspendedBadge title="Your membership is suspended: the Owner's plan allows fewer members." />}
             </div>
             <p className="ws-desc">{ws.description || 'No description.'}</p>
           </div>
@@ -887,6 +973,17 @@ const Workspaces: React.FC = () => {
             </button>
           </div>
           <div className="ws-actions">
+            {ws.suspendedByPlan && ws.userRole === 'Owner' && activeOwned.length > 0 && (
+              <select
+                className="form-control form-control-sm"
+                aria-label={`Make ${ws.name} active in place of`}
+                value=""
+                onChange={(e) => e.target.value && handleSwap(ws, e.target.value)}
+              >
+                <option value="">Swap with…</option>
+                {activeOwned.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            )}
             {canEdit && (
               <button className="ws-action-btn" onClick={() => handleEdit(ws)} title="Edit">
                 <Edit size={14} />
@@ -914,13 +1011,15 @@ const Workspaces: React.FC = () => {
             <h1 className="page-title">Workspaces</h1>
             <p className="page-subtitle">Organize your routes and collaborate with your team</p>
           </div>
-          <div className="page-actions">
-            <button className="btn btn-primary btn-sm" onClick={handleCreate}>
-              <Plus size={16} />
-              Create Workspace
-            </button>
-          </div>
+          <div className="page-actions">{createButton}</div>
         </div>
+
+        {workspaceLimit.locked && (
+          <UpgradeHint
+            entitlement="workspaces"
+            message={`Your plan allows ${workspaceLimit.value ?? 0} workspace${workspaceLimit.value === 1 ? '' : 's'} besides your personal one, and ${workspaceLimit.used ?? 0} are in use.`}
+          />
+        )}
 
         <div className="toolbar">
           <div className="toolbar-section">
@@ -956,12 +1055,7 @@ const Workspaces: React.FC = () => {
                   ? 'Try a different search term.'
                   : 'Create a workspace to organize your routes and collaborate with your team.'}
               </div>
-              {!searchTerm && (
-                <button className="btn btn-primary btn-sm" onClick={handleCreate}>
-                  <Plus size={16} />
-                  Create Workspace
-                </button>
-              )}
+              {!searchTerm && createButton}
             </div>
           </div>
         ) : (

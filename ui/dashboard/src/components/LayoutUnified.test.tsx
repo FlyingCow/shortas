@@ -72,6 +72,21 @@ describe('LayoutUnified', () => {
     expect(screen.getByRole('link', { name: /conversions/i }).className).toContain('active');
   });
 
+  it('marks Conversions locked only when the Owner\'s plan lacks them', () => {
+    const owner = (conversions: boolean) => ({
+      workspaceId: 'w', suspended: false, memberUsage: { used: 0, suspended: 0 },
+      entitlements: { planKey: 'x', values: { conversions } },
+    });
+    mockWorkspaceState = { ...mockWorkspaceState, entitlements: owner(false) };
+    const { unmount } = renderLayout();
+    expect(screen.getByTestId('plan-lock-conversions')).toBeInTheDocument();
+    unmount();
+
+    mockWorkspaceState = { ...mockWorkspaceState, entitlements: owner(true) };
+    renderLayout();
+    expect(screen.queryByTestId('plan-lock-conversions')).toBeNull();
+  });
+
   it('renders the page content passed as children', () => {
     renderLayout();
     expect(screen.getByText('page content')).toBeInTheDocument();

@@ -31,8 +31,57 @@ All paths are under `/api/v1`.
 | `certificates` | TLS certificates issued for your domains |
 | `clickstream` | Analytics: time series, geography, devices, top routes and destinations |
 | `user`, `users` | Your profile and onboarding; user search for invites |
+| `user/plan`, `workspaces/{id}/entitlements`, `admin` | Plans: what your plan allows, swapping suspended resources, plan administration |
 
 Health endpoints live outside `/api/v1`: `/health`, `/health/live`, `/health/ready`.
+
+## Plans
+
+Each user has one plan. A plan sets a value for each **entitlement**: a flag (`conversions`) or a limit (`custom_domains`, `workspaces`, `workspace_members`; `null` means unlimited). An admin can give a user a **grant** that replaces the plan's value for one key, more or less generous. New users get the default plan. Prices are for display only; nothing is charged.
+
+Entitlements follow the owner: inside a workspace, its Owner's plan applies, whoever is acting. A domain uses its owner's plan. Your personal workspace and shared domains never count toward a limit.
+
+| Method | Path | Who | Does |
+|---|---|---|---|
+| `GET` | `user/plan` | You | Your plan, entitlements after grants, and usage of `custom_domains` and `workspaces` |
+| `GET` | `workspaces/{id}/entitlements` | Members | The Owner's entitlements, whether the workspace is suspended, and member usage |
+| `POST` | `domains/{id}/swap` | Domain owner | Make this suspended domain active in place of `{ "with": "<active domain id>" }` |
+| `POST` | `workspaces/{id}/swap` | Owner | Make this suspended workspace active in place of `{ "with": "<active workspace id>" }` |
+| `POST` | `workspaces/{id}/members/{user_id}/swap` | Owner | Restore this member in place of `{ "with": "<active member's user id>" }` |
+
+An action the plan does not allow fails with **402** and a body that names the entitlement:
+
+```json
+{
+  "code": "UPGRADE_REQUIRED",
+  "message": "The plan's 'custom_domains' limit (1) is reached (1 in use)",
+  "entitlement": { "key": "custom_domains", "value": 1, "usage": 1 }
+}
+```
+
+`usage` is present for limits. Members plus pending invitations count toward `workspace_members`.
+
+When a plan or grant shrinks, what no longer fits is **suspended by plan** within a few minutes; the oldest resources stay active and a swap changes which. Nothing the user set is changed, so an upgrade restores exactly what was suspended:
+
+- A suspended domain's links are served as blocked.
+- A suspended workspace is read-only; its links keep working, and its Owner can still delete it.
+- A suspended member has no access; opening the workspace returns 402.
+- Without `conversions`, conversions keep their status but act as paused (`suspendedByPlan: true`), and links stop adding click IDs.
+
+Domains, workspaces, members and conversions carry `suspendedByPlan`; the workspace list also says whether your own membership is suspended (`membershipSuspended`).
+
+### Plan administration
+
+For users with the `admin` realm role; everyone else gets 403.
+
+| Method | Path | Body |
+|---|---|---|
+| `GET`, `POST` | `admin/plans` | `{ "key", "name", "price": { "amountCents", "currency", "interval": "month" \| "year" }, "isDefault", "entitlements": { "<key>": <value> } }` |
+| `GET`, `PUT`, `DELETE` | `admin/plans/{plan_id}` | `PUT` replaces the plan. The default plan, and plans users are on, cannot be deleted (409) |
+| `GET`, `PUT` | `admin/users/{user_id}/plan` | `{ "planId" }` |
+| `PUT`, `DELETE` | `admin/users/{user_id}/grants/{key}` | `{ "value": <value> }` |
+
+Making a plan the default unsets the previous default. Unknown keys and values of the wrong kind are rejected with 400 and named.
 
 ## Conversions
 

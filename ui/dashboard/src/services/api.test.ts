@@ -37,6 +37,33 @@ describe('api instance interceptors', () => {
     publicMock.restore();
   });
 
+  it('turns a 402 upgrade-required error into a hint naming the entitlement, and announces it', async () => {
+    const denial = { key: 'custom_domains', value: 1, usage: 1 };
+    mock.onPost('/domains').reply(402, { code: 'UPGRADE_REQUIRED', message: 'raw', entitlement: denial });
+    const heard = jest.fn();
+    const listener = (e: Event) => heard((e as CustomEvent).detail);
+    window.addEventListener('shortas:upgrade-required', listener);
+
+    const err: any = await routerApi.post('/domains', {}).catch((e) => e);
+    window.removeEventListener('shortas:upgrade-required', listener);
+
+    expect(err.response.status).toBe(402);
+    expect(err.response.data.message).toBe(
+      'Custom domains: your plan allows 1 and 1 are in use. Upgrade your plan to add more.'
+    );
+    expect(heard).toHaveBeenCalledWith(denial);
+  });
+
+  it('leaves other errors as they are', async () => {
+    mock.onGet('/x').reply(403, { code: 'FORBIDDEN', message: 'nope' });
+    const heard = jest.fn();
+    window.addEventListener('shortas:upgrade-required', heard);
+    const err: any = await routerApi.get('/x').catch((e) => e);
+    window.removeEventListener('shortas:upgrade-required', heard);
+    expect(err.response.data.message).toBe('nope');
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it('attaches a bearer token to authenticated requests', async () => {
     mock.onGet('/ping').reply((config) => {
       expect(config.headers?.Authorization).toBe('Bearer access-token');

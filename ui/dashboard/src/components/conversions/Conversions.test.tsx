@@ -31,13 +31,23 @@ jest.mock('../../contexts/AlertContext', () => ({
 
 let mockRole: string;
 let mockWorkspaces: any[] | null;
+let mockEntitlements: any = null;
 jest.mock('../../contexts/WorkspaceContext', () => ({
   useWorkspace: () => ({
     workspaces: mockWorkspaces ?? [{ id: 'w1', name: 'W', userRole: mockRole }],
     loading: false,
     currentWorkspaceId: 'w1',
+    entitlements: mockEntitlements,
+    plan: null,
   }),
 }));
+
+const ownerPlan = (conversions: boolean, suspended = false) => ({
+  workspaceId: 'w1',
+  entitlements: { planKey: 'x', values: { conversions, custom_domains: 1, workspaces: 1, workspace_members: 2 } },
+  suspended,
+  memberUsage: { used: 0, suspended: 0 },
+});
 
 const api = apiService.conversions as jest.Mocked<typeof apiService.conversions>;
 const SECRET = 'sk_abc_verysecret';
@@ -98,6 +108,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   mockRole = 'Admin';
   mockWorkspaces = null;
+  mockEntitlements = null;
   mockShowConfirm.mockResolvedValue(true);
   api.list.mockResolvedValue([conversion()]);
   api.get.mockResolvedValue(conversion());
@@ -533,5 +544,49 @@ describe('event log', () => {
     api.events.mockRejectedValue(new Error('x'));
     await openLog();
     expect(await screen.findByText('Failed to load events.')).toBeInTheDocument();
+  });
+});
+
+describe('plan', () => {
+  it('locks creating and activating when the Owner\'s plan lacks conversions', async () => {
+    mockEntitlements = ownerPlan(false);
+    api.list.mockResolvedValue([conversion({ status: 'Active', suspendedByPlan: true })]);
+    open('/conversions');
+    await screen.findByText('Purchase');
+    expect(screen.getByRole('note')).toHaveTextContent(/not included in this workspace Owner's plan/);
+    expect(screen.getByRole('link', { name: 'Upgrade your plan' })).toHaveAttribute('href', '/settings#plan');
+    expect(screen.queryByText('New Conversion')).toBeNull();
+    expect(screen.getByText('Suspended by plan')).toBeInTheDocument();
+    expect(button('Pause')).toBeInTheDocument(); // still manageable
+  });
+
+  it('hides activate on a draft when not entitled, and unlocks when entitled', async () => {
+    mockEntitlements = ownerPlan(false);
+    const { unmount } = open('/conversions');
+    await screen.findByText('Purchase');
+    expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+    unmount();
+
+    mockEntitlements = ownerPlan(true);
+    open('/conversions');
+    await screen.findByText('Purchase');
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getByText('New Conversion')).toBeInTheDocument();
+    expect(button('Activate')).toBeInTheDocument();
+  });
+
+  it('sends a direct visit to the new conversion page back when not entitled', async () => {
+    mockEntitlements = ownerPlan(false);
+    open('/conversions/new');
+    await waitFor(() => expect(path()).toBe('/conversions'));
+  });
+
+  it('is read-only in a workspace the Owner\'s plan suspended', async () => {
+    mockEntitlements = ownerPlan(true, true);
+    open('/conversions');
+    await screen.findByText('Purchase');
+    expect(screen.getByRole('note')).toHaveTextContent(/read-only/);
+    expect(screen.queryByText('New Conversion')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
   });
 });

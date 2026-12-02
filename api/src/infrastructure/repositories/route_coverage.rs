@@ -14,6 +14,7 @@ const COVERED: &str = "(NOT p.conversion_opt_out AND EXISTS ( \
      SELECT 1 FROM conversions c \
      WHERE c.workspace_id::text = LOWER(p.workspace_id) \
        AND c.status IN ('Activating', 'Active') \
+       AND NOT c.suspended_by_plan \
        AND (c.all_routes OR EXISTS ( \
            SELECT 1 FROM conversion_routes cr \
            WHERE cr.conversion_id = c.id AND cr.route_id = p.route_id))))";

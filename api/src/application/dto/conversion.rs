@@ -95,6 +95,8 @@ pub struct ConversionDto {
     pub id: String,
     pub workspace_id: String,
     pub status: ConversionStatus,
+    /// The Owner's plan lacks conversions: behaves as paused, status kept.
+    pub suspended_by_plan: bool,
     pub version: i64,
     pub public_key: String,
     pub archived_steps: Vec<ConversionStepDto>,
@@ -111,6 +113,7 @@ impl From<Conversion> for ConversionDto {
             id: c.id.to_string(),
             workspace_id: c.workspace_id.to_string(),
             status: c.status,
+            suspended_by_plan: c.suspended_by_plan,
             version: c.version,
             public_key: c.public_key,
             archived_steps: c.archived_steps.into_iter().map(Into::into).collect(),

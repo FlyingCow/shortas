@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Sun,
   Moon,
@@ -9,6 +9,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
+import PlanCard from './plans/PlanCard';
 import './DesignSystem.css';
 
 const KEYCLOAK_URL = process.env.REACT_APP_KEYCLOAK_URL || 'http://localhost:8080';
@@ -70,10 +71,17 @@ const securityStyles = `
 const Settings: React.FC = () => {
   const { theme, setTheme } = useTheme();
 
+  // Upgrade hints link to /settings#plan.
+  useEffect(() => {
+    if (window.location.hash === '#plan') document.getElementById('plan')?.scrollIntoView?.();
+  }, []);
+
   return (
     <>
       <style>{securityStyles}</style>
       <div className="container" style={{ maxWidth: '560px' }}>
+        <PlanCard />
+
         {/* Appearance */}
         <div className="card" style={{ marginBottom: '1.5rem' }}>
           <div className="card-header">

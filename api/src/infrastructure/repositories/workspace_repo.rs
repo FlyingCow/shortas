@@ -6,8 +6,9 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::conversion_repo::queue_propagation;
+use super::plan_limits;
 use super::route_coverage;
-use crate::domain::entities::{ApiError, Result, UserWorkspace, Workspace};
+use crate::domain::entities::{ApiError, EntitlementKey, Result, UserWorkspace, Workspace};
 use crate::domain::traits::{WorkspaceRepository, WorkspaceStats};
 
 /// PostgreSQL workspace repository.
@@ -16,6 +17,57 @@ pub struct PgWorkspaceRepository {
 }
 
 impl PgWorkspaceRepository {
+    /// `guard` is the member limit and the invitation being accepted.
+    async fn insert_member(
+        &self,
+        membership: &UserWorkspace,
+        guard: Option<(Option<u64>, Option<Uuid>)>,
+    ) -> Result<UserWorkspace> {
+        let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+        if let Some((limit, accepting)) = guard {
+            plan_limits::guard_members(&mut tx, membership.workspace_id, limit, accepting).await?;
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_workspaces (id, user_id, workspace_id, role, joined_at)
+            VALUES ($1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(membership.id)
+        .bind(&membership.user_id)
+        .bind(membership.workspace_id)
+        .bind(&membership.role)
+        .bind(Utc::now())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            // SQLSTATE 23505 = unique_violation - the (user_id, workspace_id)
+            // uniqueness check in the controller is still subject to a race,
+            // so surface the DB's own guard as a clean conflict instead of a
+            // raw constraint-violation message under a 500.
+            if e.as_database_error().and_then(|db| db.code()).as_deref() == Some("23505") {
+                ApiError::conflict("This user is already a member of the workspace")
+            } else {
+                ApiError::internal(e.to_string())
+            }
+        })?;
+
+        sqlx::query(
+            "UPDATE workspace_stats SET member_count = member_count + 1, updated_at = NOW() WHERE workspace_id = $1",
+        )
+        .bind(membership.workspace_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+        tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
+
+        self.get_membership(membership.workspace_id, &membership.user_id)
+            .await?
+            .ok_or_else(|| ApiError::internal("Failed to retrieve created membership"))
+    }
+
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -35,6 +87,7 @@ impl PgWorkspaceRepository {
             workspace_type,
             created_at,
             updated_at,
+            suspended_by_plan: row.try_get("suspended_by_plan").unwrap_or(false),
         })
     }
 
@@ -51,6 +104,7 @@ impl PgWorkspaceRepository {
             workspace_id,
             role,
             joined_at,
+            suspended_by_plan: row.try_get("suspended_by_plan").unwrap_or(false),
         })
     }
 }
@@ -120,6 +174,56 @@ impl WorkspaceRepository for PgWorkspaceRepository {
 
         tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
 
+        self.get_by_id(workspace.id)
+            .await?
+            .ok_or_else(|| ApiError::internal("Failed to retrieve created workspace"))
+    }
+
+    async fn create_owned(&self, workspace: &Workspace, owner_id: &str, limit: Option<u64>) -> Result<Workspace> {
+        let db = |e: sqlx::Error| ApiError::internal(e.to_string());
+        let mut tx = self.pool.begin().await.map_err(db)?;
+
+        plan_limits::lock(&mut tx, &plan_limits::owner_lock(owner_id)).await?;
+        let used: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM workspaces w JOIN user_workspaces uw ON uw.workspace_id = w.id \
+             WHERE uw.user_id = $1 AND uw.role = 'Owner' AND w.type <> 'System'",
+        )
+        .bind(owner_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        plan_limits::check(EntitlementKey::Workspaces, limit, used)?;
+
+        sqlx::query(
+            "INSERT INTO workspaces (id, name, description, type, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, NOW(), NOW())",
+        )
+        .bind(workspace.id)
+        .bind(&workspace.name)
+        .bind(&workspace.description)
+        .bind(&workspace.workspace_type)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "INSERT INTO workspace_stats (workspace_id, route_count, active_route_count, blocked_route_count, member_count, updated_at) \
+             VALUES ($1, 0, 0, 0, 1, NOW())",
+        )
+        .bind(workspace.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "INSERT INTO user_workspaces (id, user_id, workspace_id, role, joined_at) VALUES ($1, $2, $3, 'Owner', NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(owner_id)
+        .bind(workspace.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+
+        tx.commit().await.map_err(db)?;
         self.get_by_id(workspace.id)
             .await?
             .ok_or_else(|| ApiError::internal("Failed to retrieve created workspace"))
@@ -213,46 +317,16 @@ impl WorkspaceRepository for PgWorkspaceRepository {
     }
 
     async fn add_member(&self, membership: &UserWorkspace) -> Result<UserWorkspace> {
-        let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+        self.insert_member(membership, None).await
+    }
 
-        sqlx::query(
-            r#"
-            INSERT INTO user_workspaces (id, user_id, workspace_id, role, joined_at)
-            VALUES ($1, $2, $3, $4, $5)
-            "#,
-        )
-        .bind(membership.id)
-        .bind(&membership.user_id)
-        .bind(membership.workspace_id)
-        .bind(&membership.role)
-        .bind(Utc::now())
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            // SQLSTATE 23505 = unique_violation - the (user_id, workspace_id)
-            // uniqueness check in the controller is still subject to a race,
-            // so surface the DB's own guard as a clean conflict instead of a
-            // raw constraint-violation message under a 500.
-            if e.as_database_error().and_then(|db| db.code()).as_deref() == Some("23505") {
-                ApiError::conflict("This user is already a member of the workspace")
-            } else {
-                ApiError::internal(e.to_string())
-            }
-        })?;
-
-        sqlx::query(
-            "UPDATE workspace_stats SET member_count = member_count + 1, updated_at = NOW() WHERE workspace_id = $1",
-        )
-        .bind(membership.workspace_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-        tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-
-        self.get_membership(membership.workspace_id, &membership.user_id)
-            .await?
-            .ok_or_else(|| ApiError::internal("Failed to retrieve created membership"))
+    async fn add_member_limited(
+        &self,
+        membership: &UserWorkspace,
+        limit: Option<u64>,
+        accepting: Option<Uuid>,
+    ) -> Result<UserWorkspace> {
+        self.insert_member(membership, Some((limit, accepting))).await
     }
 
     async fn remove_member(&self, workspace_id: Uuid, user_id: &str) -> Result<()> {
@@ -280,7 +354,7 @@ impl WorkspaceRepository for PgWorkspaceRepository {
 
     async fn get_membership(&self, workspace_id: Uuid, user_id: &str) -> Result<Option<UserWorkspace>> {
         let row = sqlx::query(
-            "SELECT * FROM user_workspaces WHERE workspace_id = $1 AND user_id = $2",
+            "SELECT * FROM user_workspaces WHERE workspace_id = $1 AND user_id = $2 AND NOT suspended_by_plan",
         )
         .bind(workspace_id)
         .bind(user_id)
@@ -320,7 +394,7 @@ impl WorkspaceRepository for PgWorkspaceRepository {
 
     async fn user_has_access(&self, workspace_id: Uuid, user_id: &str) -> Result<bool> {
         let row = sqlx::query(
-            "SELECT EXISTS(SELECT 1 FROM user_workspaces WHERE workspace_id = $1 AND user_id = $2) as exists",
+            "SELECT EXISTS(SELECT 1 FROM user_workspaces WHERE workspace_id = $1 AND user_id = $2 AND NOT suspended_by_plan) as exists",
         )
         .bind(workspace_id)
         .bind(user_id)
@@ -329,6 +403,18 @@ impl WorkspaceRepository for PgWorkspaceRepository {
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
         Ok(row.try_get::<bool, _>("exists").unwrap_or(false))
+    }
+
+    async fn is_membership_suspended(&self, workspace_id: Uuid, user_id: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM user_workspaces \
+             WHERE workspace_id = $1 AND user_id = $2 AND suspended_by_plan)",
+        )
+        .bind(workspace_id)
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))
     }
 
     async fn get_owner_user_id(&self, workspace_id: Uuid) -> Result<Option<String>> {
@@ -373,5 +459,67 @@ impl WorkspaceRepository for PgWorkspaceRepository {
             })),
             None => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::entities::ErrorCode;
+    use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn create_owned_skips_personal_workspace_and_enforces_limit() {
+        let repo = PgWorkspaceRepository::new(test_pool().await);
+        let owner = Uuid::new_v4().to_string();
+
+        // The personal workspace is created whatever the limit, and not counted.
+        repo.create_system_workspace(&owner).await.unwrap();
+        let first = repo.create_owned(&Workspace::new("a".into(), "User".into()), &owner, Some(1)).await.unwrap();
+        assert!(repo.get_membership(first.id, &owner).await.unwrap().unwrap().is_owner());
+        assert_eq!(repo.get_owner_user_id(first.id).await.unwrap().as_deref(), Some(owner.as_str()));
+
+        let err = repo.create_owned(&Workspace::new("b".into(), "User".into()), &owner, Some(1)).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        let err = repo.create_owned(&Workspace::new("c".into(), "User".into()), &owner, Some(0)).await.unwrap_err();
+        assert_eq!(err.entitlement.unwrap().usage, Some(1));
+        repo.create_owned(&Workspace::new("d".into(), "User".into()), &owner, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn suspended_members_lose_access_but_still_see_the_workspace() {
+        use crate::domain::entities::{EntitlementKey, EntitlementValue, Entitlements};
+        use crate::domain::traits::PlanRepository;
+        use crate::infrastructure::repositories::plan_repo::tests::insert_user;
+        use crate::infrastructure::repositories::PgPlanRepository;
+        use std::collections::BTreeMap;
+
+        let pool = test_pool().await;
+        let repo = PgWorkspaceRepository::new(pool.clone());
+        let plans = PgPlanRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let ws = repo.create_owned(&Workspace::new("w".into(), "User".into()), &owner, None).await.unwrap();
+        let (first, second) = (insert_user(&pool).await, insert_user(&pool).await);
+        repo.add_member(&UserWorkspace::new(first.clone(), ws.id, "Member".into())).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        repo.add_member(&UserWorkspace::new(second.clone(), ws.id, "Admin".into())).await.unwrap();
+
+        let one_member = BTreeMap::from([(EntitlementKey::WorkspaceMembers, EntitlementValue::Limit(Some(1)))]);
+        let changes = plans.apply_suspensions(&owner, &Entitlements::resolve("t", &one_member, &BTreeMap::new())).await.unwrap();
+        assert_eq!(changes.memberships.len(), 1);
+
+        assert!(repo.user_has_access(ws.id, &first).await.unwrap(), "the earlier member stays");
+        assert!(!repo.user_has_access(ws.id, &second).await.unwrap());
+        assert!(repo.get_membership(ws.id, &second).await.unwrap().is_none());
+        assert!(repo.is_membership_suspended(ws.id, &second).await.unwrap());
+        let listed = repo.list_memberships_by_user(&second).await.unwrap();
+        assert!(listed.iter().any(|m| m.workspace_id == ws.id && m.suspended_by_plan), "still listed, marked");
+        assert!(repo.user_has_access(ws.id, &owner).await.unwrap(), "the Owner is never suspended");
+
+        let unlimited = BTreeMap::from([(EntitlementKey::WorkspaceMembers, EntitlementValue::Limit(None))]);
+        plans.apply_suspensions(&owner, &Entitlements::resolve("t", &unlimited, &BTreeMap::new())).await.unwrap();
+        assert!(repo.user_has_access(ws.id, &second).await.unwrap());
     }
 }

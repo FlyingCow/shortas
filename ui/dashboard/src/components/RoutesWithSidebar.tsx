@@ -41,6 +41,8 @@ import RouteConversions from './conversions/RouteConversions';
 import RouteForm from './RouteForm';
 import QRCodeDesigner from './QRCodeDesigner';
 import './DesignSystem.css';
+import { useWorkspaceSuspended } from '../hooks/useEntitlement';
+import { SuspendedWorkspaceHint } from './plans/PlanHints';
 
 // Route-detail widgets not covered by the shared DesignSystem.css primitives
 // (tooltip, pie legend, country bar-list, refresh badge). The stat grid,
@@ -848,6 +850,8 @@ export const routePath = (id: string, sub?: 'edit' | 'qr') =>
 
 const RoutesWithSidebar: React.FC = () => {
   const { workspaces, currentWorkspaceId } = useWorkspace();
+  // The Owner's plan suspended this workspace: routes stay served, but read-only.
+  const readOnly = useWorkspaceSuspended();
   const [routes, setRoutes] = useState<RouteDto[]>([]);
   const [domains, setDomains] = useState<DomainDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1400,7 +1404,7 @@ const RoutesWithSidebar: React.FC = () => {
                     >
                       <Copy size={14} />
                     </button>
-                    {isRouteBlocked(route.status) && (
+                    {!readOnly && isRouteBlocked(route.status) && (
                       <button
                         className="rs-action-btn unblock"
                         onClick={(e) => {
@@ -1412,26 +1416,30 @@ const RoutesWithSidebar: React.FC = () => {
                         <ShieldOff size={14} />
                       </button>
                     )}
-                    <button
-                      className="rs-action-btn edit"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleEditRoute(route);
-                      }}
-                      title="Edit route"
-                    >
-                      <Edit size={14} />
-                    </button>
-                    <button
-                      className="rs-action-btn delete"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRoute(route);
-                      }}
-                      title="Delete route"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    {!readOnly && (
+                      <>
+                        <button
+                          className="rs-action-btn edit"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEditRoute(route);
+                          }}
+                          title="Edit route"
+                        >
+                          <Edit size={14} />
+                        </button>
+                        <button
+                          className="rs-action-btn delete"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteRoute(route);
+                          }}
+                          title="Delete route"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1462,10 +1470,14 @@ const RoutesWithSidebar: React.FC = () => {
                 <div className="rs-footer-stat-label">Active</div>
               </div>
             </div>
-            <button className="rs-create-btn" onClick={handleCreateRoute}>
-              <Plus />
-              Create Route
-            </button>
+            {readOnly ? (
+              <SuspendedWorkspaceHint />
+            ) : (
+              <button className="rs-create-btn" onClick={handleCreateRoute}>
+                <Plus />
+                Create Route
+              </button>
+            )}
           </div>
         </div>
 
@@ -1559,13 +1571,15 @@ const RoutesWithSidebar: React.FC = () => {
                 <h2>{selectedRoute.link}</h2>
                 <p className="route-destination">{selectedRoute.dest}</p>
                 <div className="route-actions-header">
-                  <button
-                    className="btn btn-outline btn-sm"
-                    onClick={() => handleEditRoute(selectedRoute)}
-                  >
-                    <Edit size={16} />
-                    Edit Route
-                  </button>
+                  {!readOnly && (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => handleEditRoute(selectedRoute)}
+                    >
+                      <Edit size={16} />
+                      Edit Route
+                    </button>
+                  )}
 
                   <button
                     className="btn btn-outline btn-sm"

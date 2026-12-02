@@ -89,6 +89,7 @@ mockall.workspace = true
 
 [dev-dependencies]
 wiremock.workspace = true
+salvo = { workspace = true, features = ["test"] }
 
 [features]
 mocks = []

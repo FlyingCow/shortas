@@ -8,7 +8,7 @@ use crate::application::dto::{
     PaginatedDomainsDto, UpdateCustomPagesDto, UpdateDomainDto,
 };
 use crate::application::services::custom_domains::{create_user_domain, delete_user_domain};
-use crate::domain::entities::ApiError;
+use crate::domain::entities::{ApiError, EntitlementKey};
 use crate::presentation::middleware::{
     render_created, render_error, render_no_content, render_success, DepotExt, UserExt,
 };
@@ -298,12 +298,21 @@ pub async fn create_domain(req: &mut Request, depot: &mut Depot, res: &mut Respo
 
     let owner_email = depot.user_profile().ok().and_then(|p| p.email.clone());
 
+    let limit = match app_state.entitlement_service.limit(&user_id, EntitlementKey::CustomDomains).await {
+        Ok(limit) => limit,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
+
     match create_user_domain(
         app_state.domain_repo.as_ref(),
         dto,
         &user_id,
         owner_email.as_deref(),
         &app_state.settings.domain_verifier.txt_secret,
+        limit,
     )
     .await
     {

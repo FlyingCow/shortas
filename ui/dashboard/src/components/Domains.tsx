@@ -4,6 +4,9 @@ import { apiService, DomainDto, DnsConfigDto, DomainVerificationStatus } from '.
 import { useAlert } from '../contexts/AlertContext';
 import LoadingSpinner from './LoadingSpinner';
 import './DesignSystem.css';
+import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useEntitlement } from '../hooks/useEntitlement';
+import { LockMark, SuspendedBadge, UpgradeHint } from './plans/PlanHints';
 
 // Domain-page-specific widgets with no shared DesignSystem.css equivalent
 // (the domain row layout, the DNS instructions panel, the setup steps list).
@@ -370,6 +373,8 @@ const Domains: React.FC = () => {
   });
   const [loadingCustomPages, setLoadingCustomPages] = useState(false);
   const [savingCustomPages, setSavingCustomPages] = useState(false);
+  const domainLimit = useEntitlement('custom_domains');
+  const { refreshEntitlements } = useWorkspace();
 
   useEffect(() => {
     fetchDomains();
@@ -438,7 +443,7 @@ const Domains: React.FC = () => {
     setSaving(true);
     try {
       await apiService.domains.create({ name });
-      await fetchDomains();
+      await Promise.all([fetchDomains(), refreshEntitlements?.()]);
       setShowModal(false);
       setFormName('');
     } catch (err: any) {
@@ -573,6 +578,33 @@ const Domains: React.FC = () => {
     }
   };
 
+  // Own domains the plan keeps active: what a suspended one can swap with.
+  const activeOwn = domains.filter((d) => !d.isShared && !d.suspendedByPlan);
+
+  const handleSwap = async (domain: DomainDto, withId: string) => {
+    try {
+      await apiService.plans.swapDomain(domain.id, withId);
+      showToast(`${domain.name} will serve links again shortly. The domain you chose is now suspended.`, 'success');
+      await Promise.all([fetchDomains(), refreshEntitlements?.()]);
+    } catch (err: any) {
+      showToast(err.response?.data?.message || 'Failed to swap domains', 'error');
+    }
+  };
+
+  const addButton = (style?: React.CSSProperties) => (
+    <button
+      className="btn btn-primary btn-sm"
+      style={style}
+      onClick={handleCreate}
+      disabled={domainLimit.locked}
+      title={domainLimit.locked ? 'Your plan allows no more custom domains' : undefined}
+    >
+      <Plus size={16} />
+      Add Domain
+      {domainLimit.locked && <LockMark entitlement="custom_domains" />}
+    </button>
+  );
+
   const getStatusBadge = (status: DomainVerificationStatus) => {
     switch (status) {
       case 'Verified':
@@ -644,13 +676,17 @@ const Domains: React.FC = () => {
             <h1 className="page-title">Domains</h1>
             <p className="page-subtitle">Connect and verify custom domains for your short links</p>
           </div>
-          <div className="page-actions">
-            <button className="btn btn-primary btn-sm" onClick={handleCreate}>
-              <Plus size={16} />
-              Add Domain
-            </button>
-          </div>
+          <div className="page-actions">{addButton()}</div>
         </div>
+
+        {domainLimit.locked && (
+          <UpgradeHint
+            entitlement="custom_domains"
+            message={domainLimit.value
+              ? `Your plan allows ${domainLimit.value} custom domain${domainLimit.value === 1 ? '' : 's'}, and ${domainLimit.used ?? 0} are in use.`
+              : 'Custom domains are not included in your plan. Shared domains stay available.'}
+          />
+        )}
 
         {/* Toolbar */}
         <div className="toolbar">
@@ -683,6 +719,9 @@ const Domains: React.FC = () => {
                     <div className="dom-name-row">
                       <span className="dom-name">{domain.name}</span>
                       {getStatusBadge(domain.verificationStatus)}
+                      {domain.suspendedByPlan && (
+                        <SuspendedBadge title="Its links are served as blocked: your plan allows fewer custom domains." />
+                      )}
                     </div>
                     <div className="dom-id">{domain.id}</div>
                     {domain.verificationStatus !== 'Verified' && domain.verificationReason && (
@@ -692,6 +731,17 @@ const Domains: React.FC = () => {
                     )}
                   </div>
                   <div className="dom-actions">
+                    {domain.suspendedByPlan && activeOwn.length > 0 && (
+                      <select
+                        className="form-control form-control-sm"
+                        aria-label={`Make ${domain.name} active in place of`}
+                        value=""
+                        onChange={(e) => e.target.value && handleSwap(domain, e.target.value)}
+                      >
+                        <option value="">Swap with…</option>
+                        {activeOwn.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      </select>
+                    )}
                     <button
                       className="dom-action-btn"
                       onClick={() => handleOpenCustomPages(domain)}
@@ -879,12 +929,7 @@ const Domains: React.FC = () => {
                 ? 'Try a different search term.'
                 : 'Add your first custom domain to start creating short links.'}
             </div>
-            {!searchTerm && (
-              <button className="btn btn-primary btn-sm" style={{ marginTop: '1.25rem' }} onClick={handleCreate}>
-                <Plus size={16} />
-                Add Domain
-              </button>
-            )}
+            {!searchTerm && addButton({ marginTop: '1.25rem' })}
           </div>
         )}
 
