@@ -5364,3 +5364,59 @@ body.nav-drawer-open {
   margin-left: auto;
   opacity: 0.7;
 }
+.plan-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+.plan-table th {
+  padding: 0 0 var(--space-sm);
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  text-align: left;
+  border-bottom: 1px solid var(--border-primary);
+}
+.plan-table td {
+  padding: 0.75rem 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-secondary);
+  color: var(--text-primary);
+}
+.plan-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.plan-table .plan-num {
+  text-align: right;
+  white-space: nowrap;
+  padding-left: var(--space-lg);
+}
+.plan-table th.plan-num {
+  width: 8.5rem;
+}
+.plan-feature {
+  font-weight: var(--font-weight-medium, 500);
+}
+.plan-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 0.125rem;
+}
+.plan-suspended {
+  margin-top: 0.25rem;
+}
+.plan-footnotes {
+  margin-top: var(--space-md, 1rem);
+  padding-top: var(--space-md, 1rem);
+  border-top: 1px solid var(--border-primary);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+.plan-footnotes p {
+  margin: 0 0 var(--space-xs);
+}
+.plan-footnotes p:last-child {
+  margin-bottom: 0;
+}

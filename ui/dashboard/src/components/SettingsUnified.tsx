@@ -79,7 +79,7 @@ const Settings: React.FC = () => {
   return (
     <>
       <style>{securityStyles}</style>
-      <div className="container" style={{ maxWidth: '560px' }}>
+      <div className="container" style={{ maxWidth: '720px' }}>
         <PlanCard />
 
         {/* Appearance */}

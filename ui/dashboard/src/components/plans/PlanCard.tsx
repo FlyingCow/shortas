@@ -12,7 +12,7 @@ const ROWS: { key: EntitlementKey; note?: string }[] = [
 ];
 
 export function formatPrice(price?: PlanPriceDto | null): string {
-  if (!price) return 'Free';
+  if (!price) return 'No charge';
   const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: price.currency }).format(price.amountCents / 100);
   return `${amount} / ${price.interval}`;
 }
@@ -29,7 +29,7 @@ const PlanCard: React.FC = () => {
           Plan
         </h3>
         <p className="card-subtitle">
-          {plan ? <><strong>{plan.plan.name}</strong> · {formatPrice(plan.plan.price)}</> : 'What your plan includes'}
+          {plan ? <><strong>{plan.plan.name}</strong> plan · {formatPrice(plan.plan.price)}</> : 'What your plan includes'}
         </p>
       </div>
       <div className="card-body">
@@ -37,9 +37,9 @@ const PlanCard: React.FC = () => {
           <p className="text-sm text-muted">Your plan could not be loaded.</p>
         ) : (
           <>
-            <table className="unified-table plan-table">
+            <table className="plan-table">
               <thead>
-                <tr><th>Feature</th><th>Included</th><th>In use</th></tr>
+                <tr><th>Feature</th><th className="plan-num">Included</th><th className="plan-num">In use</th></tr>
               </thead>
               <tbody>
                 {ROWS.map(({ key, note }) => {
@@ -47,16 +47,14 @@ const PlanCard: React.FC = () => {
                   return (
                     <tr key={key} data-entitlement={key}>
                       <td>
-                        {entitlementLabel(key)}
-                        {note && <div className="text-sm text-muted">{note}</div>}
+                        <div className="plan-feature">{entitlementLabel(key)}</div>
+                        {note && <div className="plan-note">{note}</div>}
                       </td>
-                      <td>{formatLimit(plan.entitlements.values[key])}</td>
-                      <td>
+                      <td className="plan-num">{formatLimit(plan.entitlements.values[key])}</td>
+                      <td className="plan-num">
                         {usage ? usage.used : '—'}
                         {!!usage?.suspended && (
-                          <span className="badge badge-warning" style={{ marginLeft: '0.5rem' }}>
-                            {usage.suspended} suspended
-                          </span>
+                          <div><span className="badge badge-warning plan-suspended">{usage.suspended} suspended</span></div>
                         )}
                       </td>
                     </tr>
@@ -64,12 +62,14 @@ const PlanCard: React.FC = () => {
                 })}
               </tbody>
             </table>
-            {Object.values(plan.usage).some((u) => u && u.suspended > 0) && (
-              <p className="text-sm text-muted">
-                Suspended items are over your plan's limits. Upgrade to restore them, or swap one for an active one where it is listed.
-              </p>
-            )}
-            <p className="text-sm text-muted">Plan changes are made by an administrator for now.</p>
+            <div className="plan-footnotes">
+              {Object.values(plan.usage).some((u) => u && u.suspended > 0) && (
+                <p>
+                  Suspended items are over your plan's limits. Upgrade to restore them, or swap one for an active one where it is listed.
+                </p>
+              )}
+              <p>Plan changes are made by an administrator for now.</p>
+            </div>
           </>
         )}
       </div>
