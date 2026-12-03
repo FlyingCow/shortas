@@ -209,6 +209,10 @@ pub struct Route {
     pub properties: RouteProperties,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_id: Option<Uuid>,
+    /// Set only by plan reconcile; never sent to the router, which gets the
+    /// route as blocked instead (see `RouteService`'s `served`).
+    #[serde(default, skip_serializing)]
+    pub suspended_by_plan: bool,
 }
 
 impl Route {
@@ -265,6 +269,7 @@ impl Route {
                         policy: RoutingPolicy::Basic,
                         properties: child_properties,
                         domain_id: self.domain_id,
+                        suspended_by_plan: self.suspended_by_plan,
                     };
                     family.push(child);
                 }

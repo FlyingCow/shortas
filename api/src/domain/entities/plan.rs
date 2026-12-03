@@ -35,14 +35,20 @@ pub enum EntitlementKey {
     Workspaces,
     /// Members (and pending invitations) per workspace, besides the Owner.
     WorkspaceMembers,
+    /// Routes in all the workspaces the user owns, personal one included.
+    Routes,
+    /// Clicks on the user's routes since the start of the calendar month (UTC).
+    MonthlyClicks,
 }
 
 impl EntitlementKey {
-    pub const ALL: [EntitlementKey; 4] = [
+    pub const ALL: [EntitlementKey; 6] = [
         EntitlementKey::Conversions,
         EntitlementKey::CustomDomains,
         EntitlementKey::Workspaces,
         EntitlementKey::WorkspaceMembers,
+        EntitlementKey::Routes,
+        EntitlementKey::MonthlyClicks,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -51,6 +57,8 @@ impl EntitlementKey {
             EntitlementKey::CustomDomains => "custom_domains",
             EntitlementKey::Workspaces => "workspaces",
             EntitlementKey::WorkspaceMembers => "workspace_members",
+            EntitlementKey::Routes => "routes",
+            EntitlementKey::MonthlyClicks => "monthly_clicks",
         }
     }
 
@@ -59,7 +67,9 @@ impl EntitlementKey {
             EntitlementKey::Conversions => EntitlementKind::Flag,
             EntitlementKey::CustomDomains
             | EntitlementKey::Workspaces
-            | EntitlementKey::WorkspaceMembers => EntitlementKind::Limit,
+            | EntitlementKey::WorkspaceMembers
+            | EntitlementKey::Routes
+            | EntitlementKey::MonthlyClicks => EntitlementKind::Limit,
         }
     }
 }
@@ -298,12 +308,21 @@ mod tests {
         assert_eq!(EntitlementValue::from_json(Conversions, &json!(true)).unwrap(), EntitlementValue::Flag(true));
         assert_eq!(EntitlementValue::from_json(CustomDomains, &json!(3)).unwrap(), EntitlementValue::Limit(Some(3)));
         assert_eq!(EntitlementValue::from_json(CustomDomains, &json!(null)).unwrap(), EntitlementValue::Limit(None));
+        assert_eq!(EntitlementValue::from_json(Routes, &json!(50)).unwrap(), EntitlementValue::Limit(Some(50)));
+        assert_eq!(EntitlementValue::from_json(MonthlyClicks, &json!(null)).unwrap(), EntitlementValue::Limit(None));
     }
 
     #[test]
     fn wrong_kind_is_rejected_and_named() {
         use EntitlementKey::*;
-        for (key, value) in [(Conversions, json!(3)), (CustomDomains, json!(true)), (Workspaces, json!(-1)), (Workspaces, json!(1.5))] {
+        for (key, value) in [
+            (Conversions, json!(3)),
+            (CustomDomains, json!(true)),
+            (Workspaces, json!(-1)),
+            (Workspaces, json!(1.5)),
+            (Routes, json!(false)),
+            (MonthlyClicks, json!("10")),
+        ] {
             let err = EntitlementValue::from_json(key, &value).unwrap_err();
             assert!(err.message.contains(key.as_str()), "{key}: {}", err.message);
         }

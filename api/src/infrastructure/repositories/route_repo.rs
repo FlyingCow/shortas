@@ -4,9 +4,11 @@ use async_trait::async_trait;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use super::route_coverage;
+use std::collections::BTreeMap;
+
+use super::{plan_limits, plan_repo, route_coverage};
 use crate::domain::entities::{
-    ApiError, BlockedReason, DestinationFormat, Result, Route, RouteProperties, RouteStatus,
+    ApiError, BlockedReason, OutboxMessage, DestinationFormat, Result, Route, RouteProperties, RouteStatus,
     RoutingPolicy, RoutingTerminal,
 };
 use crate::domain::traits::{PaginatedResult, RouteFilters, RouteInfo, RouteRepository};
@@ -19,6 +21,90 @@ pub struct PgRouteRepository {
 impl PgRouteRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Inserts a route and its properties, and updates stats and coverage,
+    /// inside the caller's transaction.
+    async fn insert_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, route: &Route) -> Result<()> {
+        route_coverage::lock_for_route(tx, route.properties.workspace_id.as_deref()).await?;
+
+        // Insert route
+        let policy_json = serde_json::to_string(&route.policy).unwrap_or_default();
+
+        sqlx::query(
+            r#"
+            INSERT INTO routes (id, switch, link, dest, dest_format, code, ttl, status, terminal, policy_json, domain_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "#,
+        )
+        .bind(route.id)
+        .bind(&route.switch)
+        .bind(&route.link)
+        .bind(&route.dest)
+        .bind(format!("{:?}", route.dest_format))
+        .bind(route.code.map(|c| c as i32))
+        .bind(route.ttl.map(|t| t as i64))
+        .bind(route.status.as_str())
+        .bind(format!("{:?}", route.terminal))
+        .bind(&policy_json)
+        .bind(route.domain_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+        // Insert properties
+        let scripts_json = serde_json::to_string(&route.properties.scripts).unwrap_or_else(|_| "[]".to_string());
+        let tags_json = serde_json::to_string(&route.properties.tags).unwrap_or_else(|_| "[]".to_string());
+        let custom_json = serde_json::to_string(&route.properties.custom).unwrap_or_else(|_| "{}".to_string());
+        let native_json = serde_json::to_string(&route.properties.native).unwrap_or_else(|_| "{}".to_string());
+        let bundling_json = serde_json::to_string(&route.properties.bundling).unwrap_or_else(|_| "{}".to_string());
+        let qr_settings_json = serde_json::to_string(&route.properties.qr_settings).unwrap_or_else(|_| "null".to_string());
+
+        sqlx::query(
+            r#"
+            INSERT INTO route_properties (id, route_id, domain_id, owner_id, creator_id, workspace_id,
+                scripts_json, tags_json, custom_json, native_json, bundling_json, qr_settings_json,
+                opengraph, allow_debug, conversion_opt_out)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(route.id)
+        .bind(route.domain_id)
+        .bind(&route.properties.owner_id)
+        .bind(&route.properties.creator_id)
+        .bind(&route.properties.workspace_id)
+        .bind(&scripts_json)
+        .bind(&tags_json)
+        .bind(&custom_json)
+        .bind(&native_json)
+        .bind(&bundling_json)
+        .bind(&qr_settings_json)
+        .bind(route.properties.opengraph)
+        .bind(route.properties.allow_debug)
+        .bind(route.properties.conversion_opt_out)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+        route_coverage::refresh_route(tx, route.id).await?;
+
+        // Keep workspace_stats/domain_stats in sync in the same transaction
+        // as the insert. Only "main" rows are counted - a route's family
+        // (conditional branches) share one DB row per `create()` call, but
+        // the `switch` column can still carry a non-"main" value for other
+        // cases, and list()/count_by_domain()/count_by_workspace() all
+        // filter on switch = 'main' too, so stats must match that.
+        if route.switch == "main" {
+            if let Some(domain_id) = route.domain_id {
+                Self::adjust_domain_stats(tx, domain_id, 1).await?;
+            }
+            if let Some(workspace_id) = Self::parse_workspace_id(&route.properties.workspace_id) {
+                Self::adjust_workspace_route_stats(tx, workspace_id, 1, route.status.is_active())
+                    .await?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Map database row to Route entity.
@@ -104,6 +190,7 @@ impl PgRouteRepository {
             policy,
             properties,
             domain_id,
+            suspended_by_plan: row.try_get("suspended_by_plan").unwrap_or(false),
         })
     }
 
@@ -339,86 +426,14 @@ impl RouteRepository for PgRouteRepository {
         Ok(PaginatedResult::new(routes, total_count, page, page_size))
     }
 
-    async fn create(&self, route: &Route) -> Result<Route> {
+    async fn create(&self, route: &Route, route_limit: Option<u64>) -> Result<Route> {
         let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-        route_coverage::lock_for_route(&mut tx, route.properties.workspace_id.as_deref()).await?;
-
-        // Insert route
-        let policy_json = serde_json::to_string(&route.policy).unwrap_or_default();
-
-        sqlx::query(
-            r#"
-            INSERT INTO routes (id, switch, link, dest, dest_format, code, ttl, status, terminal, policy_json, domain_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            "#,
-        )
-        .bind(route.id)
-        .bind(&route.switch)
-        .bind(&route.link)
-        .bind(&route.dest)
-        .bind(format!("{:?}", route.dest_format))
-        .bind(route.code.map(|c| c as i32))
-        .bind(route.ttl.map(|t| t as i64))
-        .bind(route.status.as_str())
-        .bind(format!("{:?}", route.terminal))
-        .bind(&policy_json)
-        .bind(route.domain_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-        // Insert properties
-        let scripts_json = serde_json::to_string(&route.properties.scripts).unwrap_or_else(|_| "[]".to_string());
-        let tags_json = serde_json::to_string(&route.properties.tags).unwrap_or_else(|_| "[]".to_string());
-        let custom_json = serde_json::to_string(&route.properties.custom).unwrap_or_else(|_| "{}".to_string());
-        let native_json = serde_json::to_string(&route.properties.native).unwrap_or_else(|_| "{}".to_string());
-        let bundling_json = serde_json::to_string(&route.properties.bundling).unwrap_or_else(|_| "{}".to_string());
-        let qr_settings_json = serde_json::to_string(&route.properties.qr_settings).unwrap_or_else(|_| "null".to_string());
-
-        sqlx::query(
-            r#"
-            INSERT INTO route_properties (id, route_id, domain_id, owner_id, creator_id, workspace_id,
-                scripts_json, tags_json, custom_json, native_json, bundling_json, qr_settings_json,
-                opengraph, allow_debug, conversion_opt_out)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-            "#,
-        )
-        .bind(Uuid::new_v4())
-        .bind(route.id)
-        .bind(route.domain_id)
-        .bind(&route.properties.owner_id)
-        .bind(&route.properties.creator_id)
-        .bind(&route.properties.workspace_id)
-        .bind(&scripts_json)
-        .bind(&tags_json)
-        .bind(&custom_json)
-        .bind(&native_json)
-        .bind(&bundling_json)
-        .bind(&qr_settings_json)
-        .bind(route.properties.opengraph)
-        .bind(route.properties.allow_debug)
-        .bind(route.properties.conversion_opt_out)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-        route_coverage::refresh_route(&mut tx, route.id).await?;
-
-        // Keep workspace_stats/domain_stats in sync in the same transaction
-        // as the insert. Only "main" rows are counted - a route's family
-        // (conditional branches) share one DB row per `create()` call, but
-        // the `switch` column can still carry a non-"main" value for other
-        // cases, and list()/count_by_domain()/count_by_workspace() all
-        // filter on switch = 'main' too, so stats must match that.
-        if route.switch == "main" {
-            if let Some(domain_id) = route.domain_id {
-                Self::adjust_domain_stats(&mut tx, domain_id, 1).await?;
-            }
-            if let Some(workspace_id) = Self::parse_workspace_id(&route.properties.workspace_id) {
-                Self::adjust_workspace_route_stats(&mut tx, workspace_id, 1, route.status.is_active())
-                    .await?;
-            }
+        // The owner lock comes before the coverage lock, in the same order
+        // as reconcile, so the two cannot deadlock.
+        if let Some(owner) = route.properties.owner_id.as_deref() {
+            plan_limits::guard_routes(&mut tx, owner, route_limit, u64::from(route.switch == "main")).await?;
         }
-
+        Self::insert_in(&mut tx, route).await?;
         tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
 
         // Return the created route
@@ -542,7 +557,11 @@ impl RouteRepository for PgRouteRepository {
         let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
 
         let existing = sqlx::query(
-            "SELECT r.switch, r.status, r.domain_id, p.workspace_id FROM routes r \
+            "SELECT r.switch, r.status, r.domain_id, p.workspace_id, \
+                COALESCE((SELECT uw.user_id FROM user_workspaces uw \
+                          WHERE uw.workspace_id::text = LOWER(p.workspace_id) AND uw.role = 'Owner'), \
+                         p.owner_id) AS plan_owner \
+             FROM routes r \
              LEFT JOIN route_properties p ON p.route_id = r.id WHERE r.id = $1 FOR UPDATE OF r",
         )
         .bind(id)
@@ -579,6 +598,19 @@ impl RouteRepository for PgRouteRepository {
                 if let Some(workspace_id) = Self::parse_workspace_id(&workspace_id) {
                     Self::adjust_workspace_route_stats(&mut tx, workspace_id, -1, is_active).await?;
                 }
+
+                // A freed place goes to the oldest plan-suspended route.
+                let owner: Option<String> = existing.try_get("plan_owner").ok().flatten();
+                if let Some(owner) = owner {
+                    let (_, suspended): (i64, i64) = sqlx::query_as(&plan_limits::route_usage_sql())
+                        .bind(&owner)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| ApiError::internal(e.to_string()))?;
+                    if suspended > 0 {
+                        plan_repo::queue_message(&mut tx, &OutboxMessage::reconcile_entitlements(&owner)).await?;
+                    }
+                }
             }
         }
 
@@ -612,10 +644,32 @@ impl RouteRepository for PgRouteRepository {
         .map_err(|e| ApiError::internal(e.to_string()))
     }
 
-    async fn bulk_create(&self, routes: &[Route]) -> Result<Vec<Route>> {
+    async fn bulk_create(&self, routes: &[Route], route_limits: &BTreeMap<String, Option<u64>>) -> Result<Vec<Route>> {
+        // All or nothing: one transaction, each owner checked once for the
+        // whole batch. Owners are locked in a fixed order.
+        let mut adding: BTreeMap<&str, u64> = BTreeMap::new();
+        for route in routes.iter().filter(|r| r.switch == "main") {
+            if let Some(owner) = route.properties.owner_id.as_deref() {
+                *adding.entry(owner).or_default() += 1;
+            }
+        }
+        let mut tx = self.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+        for (owner, n) in adding {
+            let limit = route_limits.get(owner).copied().flatten();
+            plan_limits::guard_routes(&mut tx, owner, limit, n).await?;
+        }
+        for route in routes {
+            Self::insert_in(&mut tx, route).await?;
+        }
+        tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
+
         let mut created = Vec::with_capacity(routes.len());
         for route in routes {
-            created.push(self.create(route).await?);
+            created.push(
+                self.get_by_id(route.id)
+                    .await?
+                    .ok_or_else(|| ApiError::internal("Failed to retrieve created route"))?,
+            );
         }
         Ok(created)
     }
@@ -744,5 +798,181 @@ impl RouteRepository for PgRouteRepository {
                 Some(RouteInfo { id, link, domain_name: None })
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::entities::ErrorCode;
+    use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
+    use crate::infrastructure::repositories::plan_repo::tests::{insert_user, owned_workspace};
+
+    fn route_for(owner: &str, workspace: Uuid, switch: &str) -> Route {
+        Route {
+            id: Uuid::new_v4(),
+            switch: switch.into(),
+            link: Uuid::new_v4().to_string(),
+            properties: RouteProperties {
+                owner_id: Some(owner.into()),
+                workspace_id: Some(workspace.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    async fn count_routes(pool: &PgPool, workspace: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM route_properties WHERE workspace_id = $1")
+            .bind(workspace.to_string())
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn create_is_refused_at_the_owners_limit_across_workspaces() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let personal = owned_workspace(&pool, &owner, "System").await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+
+        repo.create(&route_for(&owner, personal, "main"), Some(2)).await.unwrap();
+        repo.create(&route_for(&owner, team, "main"), Some(2)).await.unwrap();
+
+        let err = repo.create(&route_for(&owner, team, "main"), Some(2)).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        let denial = err.entitlement.unwrap();
+        assert_eq!((denial.key.as_str(), denial.value.clone(), denial.usage), ("routes", serde_json::json!(2), Some(2)));
+        assert_eq!(count_routes(&pool, team).await, 1);
+
+        // Unlimited, and variants, are never refused.
+        repo.create(&route_for(&owner, team, "main"), None).await.unwrap();
+        repo.create(&route_for(&owner, team, "b"), Some(2)).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn bulk_create_over_the_limit_creates_nothing() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        for _ in 0..3 {
+            repo.create(&route_for(&owner, team, "main"), None).await.unwrap();
+        }
+
+        let batch: Vec<Route> = (0..3).map(|_| route_for(&owner, team, "main")).collect();
+        let limits = BTreeMap::from([(owner.clone(), Some(5))]);
+        let err = repo.bulk_create(&batch, &limits).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        assert_eq!(count_routes(&pool, team).await, 3);
+
+        let fits: Vec<Route> = (0..2).map(|_| route_for(&owner, team, "main")).collect();
+        assert_eq!(repo.bulk_create(&fits, &limits).await.unwrap().len(), 2);
+        assert_eq!(count_routes(&pool, team).await, 5);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn bulk_create_with_a_failing_row_creates_nothing() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+
+        let first = route_for(&owner, team, "main");
+        let mut duplicate = route_for(&owner, team, "main");
+        duplicate.id = first.id; // primary key clash on the second insert
+        let err = repo.bulk_create(&[first, duplicate], &BTreeMap::new()).await;
+        assert!(err.is_err());
+        assert_eq!(count_routes(&pool, team).await, 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn update_keeps_plan_suspension_and_order() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let mut route = repo.create(&route_for(&owner, team, "main"), None).await.unwrap();
+        sqlx::query("UPDATE routes SET suspended_by_plan = TRUE, plan_order = '2001-01-01' WHERE id = $1")
+            .bind(route.id).execute(&pool).await.unwrap();
+
+        route.dest = Some("https://example.test/new".into());
+        route.suspended_by_plan = false; // whatever the caller sends
+        repo.update(&route).await.unwrap();
+
+        let stored = repo.get_by_id(route.id).await.unwrap().unwrap();
+        assert!(stored.suspended_by_plan);
+        assert_eq!(stored.dest.as_deref(), Some("https://example.test/new"));
+        let order: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT plan_order FROM routes WHERE id = $1")
+            .bind(route.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(order.format("%Y").to_string(), "2001");
+    }
+
+    async fn reconciles_queued(pool: &PgPool, owner: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM outbox_messages WHERE message_type = 'ReconcileEntitlements' AND payload LIKE $1",
+        )
+        .bind(format!("%{owner}%"))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn deleting_a_route_reconciles_only_when_routes_are_suspended() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(repo.create(&route_for(&owner, team, "main"), None).await.unwrap().id);
+        }
+
+        repo.delete(ids[0]).await.unwrap();
+        assert_eq!(reconciles_queued(&pool, &owner).await, 0, "nothing is waiting for a place");
+
+        sqlx::query("UPDATE routes SET suspended_by_plan = TRUE WHERE id = $1").bind(ids[2]).execute(&pool).await.unwrap();
+        repo.bulk_delete(&[ids[1]]).await.unwrap();
+        assert_eq!(reconciles_queued(&pool, &owner).await, 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn after_a_delete_reconcile_restores_the_oldest_suspended_route() {
+        use crate::domain::entities::{EntitlementKey, EntitlementValue, Entitlements};
+        use crate::domain::traits::PlanRepository;
+
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let plans = plan_repo::PgPlanRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            ids.push(repo.create(&route_for(&owner, team, "main"), None).await.unwrap().id);
+        }
+        for (i, id) in ids.iter().enumerate() {
+            sqlx::query("UPDATE routes SET plan_order = NOW() - make_interval(days => $2) WHERE id = $1")
+                .bind(id).bind(10 - i as i32).execute(&pool).await.unwrap();
+        }
+        let limit = Entitlements::resolve(
+            "t",
+            &BTreeMap::from([(EntitlementKey::Routes, EntitlementValue::Limit(Some(2)))]),
+            &BTreeMap::new(),
+        );
+        plans.apply_suspensions(&owner, &limit).await.unwrap();
+
+        repo.delete(ids[0]).await.unwrap();
+        let changes = plans.apply_suspensions(&owner, &limit).await.unwrap();
+        assert_eq!(changes.routes, vec![ids[2]], "the oldest suspended route takes the place");
+        assert!(repo.get_by_id(ids[3]).await.unwrap().unwrap().suspended_by_plan);
     }
 }

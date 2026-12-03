@@ -24,4 +24,28 @@ describe('useEntitlement', () => {
     expect(renderHook(() => useEntitlement('workspaces')).result.current.locked).toBe(false);
     expect(renderHook(() => useWorkspaceSuspended()).result.current).toBe(true);
   });
+
+  it('reads routes and monthly clicks from the workspace Owner', () => {
+    const owner = { ...values, routes: 50, monthly_clicks: 10_000 };
+    const workspace = (routes: number, clicks: number | null) => ({
+      entitlements: { values: owner },
+      memberUsage: { used: 0, suspended: 0 },
+      routeUsage: { used: routes, suspended: 0 },
+      clickUsage: { used: clicks, resetsAt: '2027-01-01T00:00:00Z' },
+      suspended: false,
+    });
+    // The user's own plan would allow nothing: the Owner's counts.
+    const plan = { entitlements: { values: { routes: 0, monthly_clicks: 0 } }, usage: {} };
+
+    mockState = { entitlements: workspace(49, 10_000), plan };
+    expect(renderHook(() => useEntitlement('routes')).result.current).toMatchObject({ locked: false, used: 49 });
+    expect(renderHook(() => useEntitlement('monthly_clicks')).result.current).toMatchObject({ locked: false, used: 10_000 });
+
+    mockState = { entitlements: workspace(50, 10_001), plan };
+    expect(renderHook(() => useEntitlement('routes')).result.current).toMatchObject({ locked: true, hasRoom: false });
+    expect(renderHook(() => useEntitlement('monthly_clicks')).result.current.locked).toBe(true);
+
+    mockState = { entitlements: workspace(0, null), plan };
+    expect(renderHook(() => useEntitlement('monthly_clicks')).result.current.locked).toBe(false);
+  });
 });

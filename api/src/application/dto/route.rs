@@ -37,6 +37,9 @@ pub struct RouteDto {
     pub domain_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<DomainDto>,
+    /// Served as blocked because the Owner's plan allows fewer routes.
+    #[serde(default)]
+    pub suspended_by_plan: bool,
 }
 
 impl RouteDto {
@@ -56,6 +59,7 @@ impl RouteDto {
             properties: Some(RoutePropertiesDto::from_entity(&route.properties)),
             domain_id: route.domain_id.map(|id| id.to_string()),
             domain: domain.map(DomainDto::from_entity),
+            suspended_by_plan: route.suspended_by_plan,
         }
     }
 }
@@ -166,6 +170,7 @@ impl CreateRouteDto {
             policy,
             properties,
             domain_id: Some(domain_id),
+            suspended_by_plan: false,
         })
     }
 }
@@ -685,7 +690,17 @@ mod tests {
                 ..Default::default()
             },
             domain_id: None,
+            suspended_by_plan: false,
         }
+    }
+
+    #[test]
+    fn route_dto_shows_plan_suspension() {
+        let route = Route { suspended_by_plan: true, ..sample_route() };
+        let json = serde_json::to_value(RouteDto::from_entity(route, None)).unwrap();
+        assert_eq!(json["suspendedByPlan"], true);
+        let json = serde_json::to_value(RouteDto::from_entity(sample_route(), None)).unwrap();
+        assert_eq!(json["suspendedByPlan"], false);
     }
 
     #[test]

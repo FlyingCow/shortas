@@ -1,6 +1,7 @@
 //! Domain traits (ports) for dependency inversion.
 
 pub mod certificate_repository;
+pub mod click_counter;
 pub mod conversion_repository;
 pub mod domain_repository;
 pub mod invitation_repository;
@@ -12,6 +13,7 @@ pub mod user_repository;
 pub mod workspace_repository;
 
 pub use certificate_repository::*;
+pub use click_counter::*;
 pub use conversion_repository::*;
 pub use domain_repository::*;
 pub use invitation_repository::*;

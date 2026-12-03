@@ -42,6 +42,8 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import LoadingSpinner from './LoadingSpinner';
 import WorldMap from './WorldMap';
 import ConversionsTile from './conversions/ConversionsTile';
+import { useAnalyticsPaused } from '../hooks/useAnalyticsPaused';
+import { AnalyticsPausedPanel } from './plans/PlanHints';
 import './DesignSystem.css';
 
 // Dashboard-specific widgets not covered by the shared DesignSystem.css
@@ -376,6 +378,7 @@ const dateRanges = [
 
 const Dashboard: React.FC = () => {
   const { currentWorkspaceId, workspaces } = useWorkspace();
+  const analyticsPaused = useAnalyticsPaused();
   const [analytics, setAnalytics] = useState<ClickAnalytics | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [prevTotals, setPrevTotals] = useState<PeriodTotals | null>(null);
@@ -535,6 +538,21 @@ const Dashboard: React.FC = () => {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [fetchDashboardData]);
+
+  if (analyticsPaused) {
+    return (
+      <div className="container">
+        <style>{dashboardStyles}</style>
+        <div className="page-header">
+          <div className="page-title-section">
+            <h1 className="page-title">Dashboard</h1>
+            <p className="page-subtitle">Overview of your link performance and analytics</p>
+          </div>
+        </div>
+        <AnalyticsPausedPanel pause={analyticsPaused} />
+      </div>
+    );
+  }
 
   if (loading && !analytics) {
     return <LoadingSpinner message="Loading dashboard..." />;

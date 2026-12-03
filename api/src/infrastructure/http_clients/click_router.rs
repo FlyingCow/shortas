@@ -442,6 +442,7 @@ mod tests {
             policy: RoutingPolicy::Basic,
             properties: RouteProperties::default(),
             domain_id: None,
+            suspended_by_plan: false,
         }
     }
 

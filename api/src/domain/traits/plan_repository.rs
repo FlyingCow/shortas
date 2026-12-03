@@ -26,6 +26,7 @@ pub enum SuspendableKind {
     Domain,
     Workspace,
     Membership,
+    Route,
 }
 
 /// What one reconcile changed.
@@ -36,11 +37,17 @@ pub struct SuspensionChanges {
     pub workspaces: Vec<Uuid>,
     pub memberships: Vec<Uuid>,
     pub conversions: Vec<Uuid>,
+    /// Routes whose suspension flipped; each is queued to re-send.
+    pub routes: Vec<Uuid>,
 }
 
 impl SuspensionChanges {
     pub fn is_empty(&self) -> bool {
-        self.domains.is_empty() && self.workspaces.is_empty() && self.memberships.is_empty() && self.conversions.is_empty()
+        self.domains.is_empty()
+            && self.workspaces.is_empty()
+            && self.memberships.is_empty()
+            && self.conversions.is_empty()
+            && self.routes.is_empty()
     }
 }
 
@@ -95,6 +102,9 @@ pub trait PlanRepository: Send + Sync {
 
     /// Workspaces the user owns, besides their personal workspace.
     async fn workspace_usage(&self, owner_id: &str) -> Result<ResourceUsage>;
+
+    /// Routes in the workspaces the user owns (variants do not count).
+    async fn route_usage(&self, owner_id: &str) -> Result<ResourceUsage>;
 
     /// Members other than the Owner plus live pending invitations.
     /// `suspended` counts suspended memberships.

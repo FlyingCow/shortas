@@ -78,7 +78,6 @@ impl AppState {
             Arc::new(PgNotificationRepository::new(pool.clone()));
 
         let plan_repo: Arc<dyn PlanRepository> = Arc::new(PgPlanRepository::new(pool.clone()));
-        let entitlement_service = Arc::new(EntitlementService::new(plan_repo.clone(), workspace_repo.clone()));
 
         let email_sender = build_email_sender(&settings.email).await?;
 
@@ -87,6 +86,9 @@ impl AppState {
         let route_verifier = Arc::new(RouteVerifierClient::new(&settings.route_verifier)?);
         let domain_verifier = Arc::new(DomainVerifierClient::new(&settings.domain_verifier)?);
         let click_aggregator = Arc::new(ClickAggregatorClient::new(&settings.click_aggregator)?);
+        let entitlement_service = Arc::new(
+            EntitlementService::new(plan_repo.clone(), workspace_repo.clone()).with_clicks(click_aggregator.clone()),
+        );
 
         // Create infrastructure services
         let search_service = Arc::new(ElasticsearchService::new(&settings.elasticsearch)?);
@@ -121,6 +123,7 @@ impl AppState {
         let conversion_stats_service = Arc::new(ConversionStatsService::new(
             conversion_service.clone(),
             click_aggregator.clone(),
+            entitlement_service.clone(),
         ));
         let coverage_sync = Arc::new(CoverageSync::new(
             route_service.clone(),

@@ -1,5 +1,5 @@
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import { EntitlementKey, EntitlementValue, hasRoom, isEnabled } from '../utils/plans';
+import { EntitlementKey, EntitlementValue, hasRoom, isEnabled, isOverClickLimit } from '../utils/plans';
 
 export interface EntitlementState {
   /** Whether the entitlements are known yet. */
@@ -12,20 +12,39 @@ export interface EntitlementState {
   used?: number;
 }
 
+const WORKSPACE_SCOPED: EntitlementKey[] = ['conversions', 'workspace_members', 'routes', 'monthly_clicks'];
+
 /**
  * What the plan allows for `key`, for display. Workspace-scoped keys
- * (`conversions`, `workspace_members`) use the current workspace's Owner's
- * plan; the others use the signed-in user's own plan, since a domain or a
- * new workspace belongs to the user who creates it.
+ * (`conversions`, `workspace_members`, `routes`, `monthly_clicks`) use the
+ * current workspace's Owner's plan; the others use the signed-in user's own
+ * plan, since a domain or a new workspace belongs to the user who creates it.
+ *
+ * For `monthly_clicks`, `locked` means analytics are paused: clicks exceed
+ * the limit. Reaching it exactly does not lock anything.
  */
 export function useEntitlement(key: EntitlementKey): EntitlementState {
   const { entitlements, plan } = useWorkspace();
-  const workspaceScoped = key === 'conversions' || key === 'workspace_members';
+  const workspaceScoped = WORKSPACE_SCOPED.includes(key);
   const values = workspaceScoped ? entitlements?.entitlements.values : plan?.entitlements.values;
   if (!values) {
     return { loaded: false, value: undefined, locked: false, hasRoom: true };
   }
-  const used = key === 'workspace_members' ? entitlements?.memberUsage.used : plan?.usage[key]?.used;
+  if (key === 'routes' && !entitlements?.routeUsage) {
+    // Usage not reported: leave it to the API to refuse.
+    return { loaded: true, value: values[key], locked: false, hasRoom: true };
+  }
+  if (key === 'monthly_clicks') {
+    const usage = entitlements?.clickUsage;
+    const over = isOverClickLimit(values, usage);
+    return { loaded: true, value: values[key], locked: over, hasRoom: !over, used: usage?.used ?? undefined };
+  }
+  const used =
+    key === 'workspace_members'
+      ? entitlements?.memberUsage.used
+      : key === 'routes'
+        ? entitlements?.routeUsage?.used
+        : plan?.usage[key]?.used;
   const room = used === undefined ? isEnabled(values, key) : hasRoom(values, key, used);
   return {
     loaded: true,

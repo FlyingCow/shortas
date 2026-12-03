@@ -35,6 +35,19 @@ describe('SettingsUnified', () => {
     expect(screen.getByText(/over your plan's limits/)).toBeInTheDocument();
   });
 
+  it('shows route usage and this month\'s clicks with the reset date', () => {
+    mockPlan = {
+      plan: { id: 'p', key: 'free', name: 'Free', isDefault: true, entitlements: {}, price: null },
+      entitlements: { planKey: 'free', values: { routes: 50, monthly_clicks: 10_000 } },
+      usage: { routes: { used: 40, suspended: 3 }, monthly_clicks: { used: 7_200, suspended: 0 } },
+      clickUsage: { used: 7_200, resetsAt: '2027-01-01T00:00:00Z' },
+    };
+    render(<Settings />);
+    const row = (label: string) => screen.getByRole('row', { name: new RegExp(label) }).textContent;
+    expect(row('^Routes')).toMatch(/50.*40.*3 suspended/);
+    expect(row('Clicks this month')).toMatch(/10,000.*7,200.*Resets January 1/);
+  });
+
   it('says so when the plan cannot be loaded', () => {
     render(<Settings />);
     expect(screen.getByText('Your plan could not be loaded.')).toBeInTheDocument();

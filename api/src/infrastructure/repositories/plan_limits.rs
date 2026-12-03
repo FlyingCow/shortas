@@ -19,6 +19,41 @@ pub(crate) fn members_lock(workspace_id: uuid::Uuid) -> String {
     format!("plan-members:{workspace_id}")
 }
 
+/// The owner's routes: `main` rows (variants do not count) in workspaces
+/// they own, plus any route without a workspace that is theirs directly.
+/// `$1` is the owner id. Selects `r.id`, `r.plan_order`, `r.suspended_by_plan`.
+pub(crate) const OWNED_ROUTES: &str = "\
+    SELECT r.id, r.plan_order, r.suspended_by_plan \
+    FROM routes r JOIN route_properties p ON p.route_id = r.id \
+    WHERE r.switch = 'main' AND ( \
+        LOWER(p.workspace_id) IN (SELECT workspace_id::text FROM user_workspaces WHERE user_id = $1 AND role = 'Owner') \
+        OR (p.workspace_id IS NULL AND p.owner_id = $1))";
+
+/// How many routes count toward the owner's `routes` limit, and how many of
+/// those are plan-suspended.
+pub(crate) fn route_usage_sql() -> String {
+    format!("SELECT COUNT(*), COUNT(*) FILTER (WHERE suspended_by_plan) FROM ({OWNED_ROUTES}) owned")
+}
+
+/// Locks the owner and refuses unless `adding` more routes fit.
+pub(crate) async fn guard_routes(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: &str,
+    limit: Option<u64>,
+    adding: u64,
+) -> Result<()> {
+    lock(tx, &owner_lock(owner_id)).await?;
+    if limit.is_none() || adding == 0 {
+        return Ok(());
+    }
+    let (used, _): (i64, i64) = sqlx::query_as(&route_usage_sql())
+        .bind(owner_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    check_room(EntitlementKey::Routes, limit, used, adding)
+}
+
 /// Members other than the Owner plus live pending invitations, leaving out
 /// the invitation being accepted (it becomes the new membership).
 pub(crate) async fn member_count(
@@ -64,9 +99,14 @@ pub(crate) async fn lock(tx: &mut Transaction<'_, Postgres>, key: &str) -> Resul
 
 /// Refuses with upgrade required unless one more fits beside `used`.
 pub(crate) fn check(key: EntitlementKey, limit: Option<u64>, used: i64) -> Result<()> {
+    check_room(key, limit, used, 1)
+}
+
+/// Refuses with upgrade required unless `adding` more fit beside `used`.
+pub(crate) fn check_room(key: EntitlementKey, limit: Option<u64>, used: i64, adding: u64) -> Result<()> {
     let used = used.max(0) as u64;
     match limit {
-        Some(limit) if used >= limit => Err(ApiError::upgrade_required(
+        Some(limit) if used.saturating_add(adding) > limit => Err(ApiError::upgrade_required(
             key.as_str(),
             EntitlementValue::Limit(Some(limit)).to_json(),
             Some(used),
@@ -87,5 +127,14 @@ mod tests {
         let err = check(EntitlementKey::CustomDomains, Some(2), 2).unwrap_err();
         assert_eq!(err.code, ErrorCode::UpgradeRequired);
         assert_eq!(err.entitlement.unwrap().usage, Some(2));
+    }
+
+    #[test]
+    fn check_room_counts_the_whole_batch() {
+        assert!(check_room(EntitlementKey::Routes, Some(50), 45, 5).is_ok());
+        let err = check_room(EntitlementKey::Routes, Some(50), 45, 10).unwrap_err();
+        assert_eq!(err.entitlement.as_ref().unwrap().key, "routes");
+        assert_eq!(err.entitlement.unwrap().usage, Some(45));
+        assert!(check_room(EntitlementKey::Routes, None, 45, 10_000).is_ok());
     }
 }

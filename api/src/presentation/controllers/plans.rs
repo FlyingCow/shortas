@@ -35,6 +35,7 @@ pub fn plans_controller() -> Router {
         .push(Router::with_path("user/plan").get(get_my_plan).options(cors_preflight))
         .push(Router::with_path("workspaces/{id}/entitlements").get(get_workspace_entitlements).options(cors_preflight))
         .push(swap("domains/{id}/swap").post(swap_domain))
+        .push(swap("routes/{id}/swap").post(swap_route))
         .push(swap("workspaces/{id}/swap").post(swap_workspace))
         .push(swap("workspaces/{id}/members/{user_id}/swap").post(swap_member))
 }
@@ -68,6 +69,20 @@ pub async fn swap_domain(req: &mut Request, depot: &mut Depot, res: &mut Respons
         let suspended = uuid_param(req, "id", "domain")?;
         let active: Uuid = swap_body(req).await?;
         services(depot)?.enforcement.swap(&owner, SuspendableKind::Domain, suspended, active).await
+    }
+    .await;
+    render_swap(res, result);
+}
+
+/// Make this plan-suspended route active in place of the route `with`.
+/// Only the Owner of the workspaces both routes are in can swap them.
+#[endpoint(operation_id = "swap_route", summary = "Swap a suspended route with an active one", tags("Plans"))]
+pub async fn swap_route(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    let result = async {
+        let owner = caller(depot)?;
+        let suspended = uuid_param(req, "id", "route")?;
+        let active: Uuid = swap_body(req).await?;
+        services(depot)?.enforcement.swap(&owner, SuspendableKind::Route, suspended, active).await
     }
     .await;
     render_swap(res, result);
@@ -210,7 +225,10 @@ pub(crate) mod tests {
 
     pub(crate) fn router(user: UserProfile, plans: MockPlanRepository, workspaces: MockWorkspaceRepository) -> Service {
         let plans: Arc<dyn PlanRepository> = Arc::new(plans);
-        let entitlements = Arc::new(EntitlementService::new(plans.clone(), Arc::new(workspaces)));
+        let mut clicks = crate::domain::traits::MockClickCounter::new();
+        clicks.expect_clicks_between().returning(|_, _, _| Ok(7_200));
+        let entitlements =
+            Arc::new(EntitlementService::new(plans.clone(), Arc::new(workspaces)).with_clicks(Arc::new(clicks)));
         let services = PlanServices::new(plans, entitlements, CoverageSignal::default());
         Service::new(
             Router::with_path("api/v1")
@@ -226,6 +244,7 @@ pub(crate) mod tests {
         plans.expect_domain_usage().returning(|_| Ok(ResourceUsage { used: 2, suspended: 0 }));
         plans.expect_workspace_usage().returning(|_| Ok(ResourceUsage::default()));
         plans.expect_member_usage().returning(|_| Ok(ResourceUsage { used: 1, suspended: 0 }));
+        plans.expect_route_usage().returning(|_| Ok(ResourceUsage { used: 40, suspended: 3 }));
         plans
     }
 
@@ -238,6 +257,11 @@ pub(crate) mod tests {
         assert_eq!(body["plan"]["key"], "pro");
         assert_eq!(body["entitlements"]["values"]["custom_domains"], 3);
         assert_eq!(body["usage"]["custom_domains"]["used"], 2);
+        assert_eq!(body["usage"]["routes"], serde_json::json!({ "used": 40, "suspended": 3 }));
+        assert_eq!(body["usage"]["monthly_clicks"]["used"], 7_200);
+        assert_eq!(body["clickUsage"]["used"], 7_200);
+        let resets: chrono::DateTime<Utc> = body["clickUsage"]["resetsAt"].as_str().unwrap().parse().unwrap();
+        assert!(resets > Utc::now() && resets.format("%d %H:%M").to_string() == "01 00:00", "next month, UTC");
     }
 
     fn router_for(user: &str) -> Service {
@@ -264,6 +288,8 @@ pub(crate) mod tests {
         let body: Value = res.take_json().await.unwrap();
         assert_eq!(body["entitlements"]["values"]["conversions"], true);
         assert_eq!(body["memberUsage"]["used"], 1);
+        assert_eq!(body["routeUsage"]["used"], 40, "the Owner's routes");
+        assert_eq!(body["clickUsage"]["used"], 7_200, "the Owner's clicks");
 
         let mut workspaces = MockWorkspaceRepository::new();
         workspaces.expect_get_by_id().returning(|id| Ok(Some(Workspace { id, ..Default::default() })));
@@ -295,6 +321,26 @@ pub(crate) mod tests {
         plans.expect_apply_suspensions().returning(|_, _| Ok(SuspensionChanges::default()));
         let service = router(profile("owner", false), plans, MockWorkspaceRepository::new());
         let res = TestClient::post(format!("http://localhost/api/v1/domains/{a}/swap"))
+            .json(&serde_json::json!({ "with": b }))
+            .send(&service)
+            .await;
+        assert_eq!(res.status_code, Some(StatusCode::NO_CONTENT));
+    }
+
+    #[tokio::test]
+    async fn route_swap_passes_the_caller_as_owner() {
+        use crate::domain::traits::SuspensionChanges;
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut plans = plans_mock();
+        plans.expect_default_plan().returning(|| Ok(pro_plan()));
+        plans
+            .expect_swap()
+            .withf(move |owner, kind, s, act| owner == "owner" && *kind == SuspendableKind::Route && *s == a && *act == b)
+            .times(1)
+            .returning(|_, _, _, _| Ok(()));
+        plans.expect_apply_suspensions().returning(|_, _| Ok(SuspensionChanges::default()));
+        let service = router(profile("owner", false), plans, MockWorkspaceRepository::new());
+        let res = TestClient::post(format!("http://localhost/api/v1/routes/{a}/swap"))
             .json(&serde_json::json!({ "with": b }))
             .send(&service)
             .await;

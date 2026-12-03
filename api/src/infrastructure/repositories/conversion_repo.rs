@@ -485,7 +485,7 @@ pub(crate) mod tests {
         let routes = PgRouteRepository::new(pool.clone());
         let (here, other) = (insert_workspace(&pool).await, insert_workspace(&pool).await);
 
-        let uncovered = routes.create(&new_route(here)).await.unwrap();
+        let uncovered = routes.create(&new_route(here), None).await.unwrap();
         assert!(!uncovered.properties.track_conversions, "client value is ignored");
 
         let (c, _) = Conversion::new(here, definition(), "u".into());
@@ -494,7 +494,7 @@ pub(crate) mod tests {
         let c = saved(&repo, c, ConversionStatus::Activating).await;
         assert!(tracked(&routes, uncovered.id).await);
 
-        let mut route = routes.create(&new_route(here)).await.unwrap();
+        let mut route = routes.create(&new_route(here), None).await.unwrap();
         assert!(route.properties.track_conversions, "new route");
         route.properties.conversion_opt_out = true;
         route = routes.update(&route).await.unwrap();
@@ -567,7 +567,7 @@ pub(crate) mod tests {
         let creations: Vec<_> = (0..30)
             .map(|_| {
                 let routes = routes.clone();
-                tokio::spawn(async move { routes.create(&new_route(workspace)).await.unwrap().id })
+                tokio::spawn(async move { routes.create(&new_route(workspace), None).await.unwrap().id })
             })
             .collect();
         saved(&repo, c, ConversionStatus::Activating).await;

@@ -1,5 +1,7 @@
 //! Route repository trait.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -75,8 +77,10 @@ pub trait RouteRepository: Send + Sync {
         filters: RouteFilters,
     ) -> Result<PaginatedResult<Route>>;
 
-    /// Create a new route.
-    async fn create(&self, route: &Route) -> Result<Route>;
+    /// Create a new route. Refused with upgrade required when a `main` route
+    /// would take its owner (`properties.owner_id`) past `route_limit`
+    /// (`None` is unlimited).
+    async fn create(&self, route: &Route, route_limit: Option<u64>) -> Result<Route>;
 
     /// Update an existing route.
     async fn update(&self, route: &Route) -> Result<Route>;
@@ -91,8 +95,10 @@ pub trait RouteRepository: Send + Sync {
     /// have, or `None` if the route is gone.
     async fn mark_coverage_sent(&self, id: Uuid, sent: bool) -> Result<Option<bool>>;
 
-    /// Bulk create routes.
-    async fn bulk_create(&self, routes: &[Route]) -> Result<Vec<Route>>;
+    /// Bulk create routes, all or none. `route_limits` holds each owner's
+    /// `routes` limit (`None` is unlimited); an owner missing from it is not
+    /// limited.
+    async fn bulk_create(&self, routes: &[Route], route_limits: &BTreeMap<String, Option<u64>>) -> Result<Vec<Route>>;
 
     /// Bulk update routes.
     async fn bulk_update(&self, routes: &[Route]) -> Result<Vec<Route>>;

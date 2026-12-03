@@ -208,6 +208,8 @@ export interface RouteDto {
     /** Keeps the route out of conversion tracking. */
     conversionOptOut?: boolean;
   };
+  /** Served as blocked: the workspace Owner's plan allows fewer routes. */
+  suspendedByPlan?: boolean;
 }
 
 export interface PaginatedResponse<T> {
@@ -667,11 +669,19 @@ export interface ResourceUsageDto {
   suspended: number;
 }
 
+/** An owner's clicks this calendar month (UTC). */
+export interface ClickUsageDto {
+  /** null when the click count is unavailable. */
+  used: number | null;
+  resetsAt: string;
+}
+
 /** The caller's own plan. */
 export interface PlanSummaryDto {
   plan: PlanDto;
   entitlements: EntitlementsDto;
   usage: Partial<Record<EntitlementKey, ResourceUsageDto>>;
+  clickUsage: ClickUsageDto;
 }
 
 /** What applies inside a workspace: its Owner's entitlements. */
@@ -680,6 +690,10 @@ export interface WorkspaceEntitlementsDto {
   entitlements: EntitlementsDto;
   suspended: boolean;
   memberUsage: ResourceUsageDto;
+  /** The Owner's routes across all their workspaces. */
+  routeUsage: ResourceUsageDto;
+  /** The Owner's clicks this month. */
+  clickUsage: ClickUsageDto;
 }
 
 // Workspace Types
@@ -1215,6 +1229,9 @@ export const apiService = {
       return response.data;
     },
     /** Make suspended `id` active in place of active `withId`. */
+    swapRoute: async (id: string, withId: string): Promise<void> => {
+      await routerApi.post(`/routes/${id}/swap`, { with: withId });
+    },
     swapDomain: async (id: string, withId: string): Promise<void> => {
       await routerApi.post(`/domains/${id}/swap`, { with: withId });
     },

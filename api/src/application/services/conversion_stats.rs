@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::ConversionService;
+use super::{ConversionService, EntitlementService};
 use crate::domain::entities::{ApiError, Conversion, ConversionStatus, Result};
 use crate::domain::traits::ConversionStatsSource;
 
@@ -106,11 +106,16 @@ pub struct WorkspaceConversionSummary {
 pub struct ConversionStatsService {
     conversions: Arc<ConversionService>,
     source: Arc<dyn ConversionStatsSource>,
+    entitlements: Arc<EntitlementService>,
 }
 
 impl ConversionStatsService {
-    pub fn new(conversions: Arc<ConversionService>, source: Arc<dyn ConversionStatsSource>) -> Self {
-        Self { conversions, source }
+    pub fn new(
+        conversions: Arc<ConversionService>,
+        source: Arc<dyn ConversionStatsSource>,
+        entitlements: Arc<EntitlementService>,
+    ) -> Self {
+        Self { conversions, source, entitlements }
     }
 
     /// One kind of statistics for one conversion, for members of its
@@ -128,6 +133,7 @@ impl ConversionStatsService {
         }
         let period = params.period()?;
         let conversion = self.conversions.get(workspace_id, conversion_id, user_id).await?;
+        self.entitlements.require_workspace_analytics(workspace_id).await?;
         self.read(&conversion, kind, period, params).await
     }
 
@@ -148,6 +154,7 @@ impl ConversionStatsService {
             .into_iter()
             .filter(|c| c.status != ConversionStatus::Draft && covers(c, route_id))
             .collect();
+        self.entitlements.require_workspace_analytics(workspace_id).await?;
         let params = StatsParams {
             route_id: Some(route_id.to_string()),
             country: None,
@@ -173,6 +180,7 @@ impl ConversionStatsService {
             .into_iter()
             .filter(|c| c.status != ConversionStatus::Draft)
             .collect();
+        self.entitlements.require_workspace_analytics(workspace_id).await?;
         let items = self.summaries(conversions, period, &StatsParams::default()).await?;
         Ok(WorkspaceConversionSummary {
             current: add_up(&items, "current")?,
@@ -351,10 +359,41 @@ mod tests {
         summaries: Vec<(&'static str, Value)>,
     }
 
+    /// The workspace Owner is over a `monthly_clicks` limit of 10.
+    fn over_click_limit() -> Arc<EntitlementService> {
+        use crate::domain::entities::{EntitlementKey, EntitlementValue, Plan};
+        use crate::domain::traits::{MockClickCounter, MockPlanRepository, UserPlan};
+        let mut plans = MockPlanRepository::new();
+        plans.expect_user_plan().returning(|_| {
+            Ok(Some(UserPlan {
+                plan: Plan {
+                    id: Uuid::nil(),
+                    key: "free".into(),
+                    name: "Free".into(),
+                    price: None,
+                    is_default: true,
+                    entitlements: [(EntitlementKey::MonthlyClicks, EntitlementValue::Limit(Some(10)))].into(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                },
+                grants: vec![],
+            }))
+        });
+        let mut workspaces = MockWorkspaceRepository::new();
+        workspaces.expect_get_owner_user_id().returning(|_| Ok(Some("Owner".into())));
+        let mut clicks = MockClickCounter::new();
+        clicks.expect_clicks_between().returning(|_, _, _| Ok(11));
+        Arc::new(EntitlementService::new(Arc::new(plans), Arc::new(workspaces)).with_clicks(Arc::new(clicks)))
+    }
+
     type Calls = Arc<Mutex<Vec<(Uuid, String, Value)>>>;
 
     impl Setup {
         fn build(self) -> (ConversionStatsService, Calls) {
+            self.build_with(crate::application::services::entitlement_service::tests::no_entitlements())
+        }
+
+        fn build_with(self, entitlements: Arc<EntitlementService>) -> (ConversionStatsService, Calls) {
             let mut workspaces = MockWorkspaceRepository::new();
             workspaces.expect_get_membership().returning(|w, user| {
                 Ok(["Owner", "Admin", "Member"]
@@ -390,7 +429,7 @@ mod tests {
                     .map(|(_, v)| v.clone())
                     .unwrap_or_else(|| json!({"snake_case": {"EUR": "1"}})))
             });
-            (ConversionStatsService::new(service, Arc::new(source)), calls)
+            (ConversionStatsService::new(service, Arc::new(source), entitlements), calls)
         }
     }
 
@@ -416,6 +455,23 @@ mod tests {
         let e = s.route_summary(w, Uuid::new_v4(), &StatsParams::default(), "Outsider").await.unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
         assert!(calls.lock().unwrap().is_empty(), "nothing read for outsiders");
+    }
+
+    #[tokio::test]
+    async fn over_the_click_limit_analytics_are_refused_and_nothing_is_read() {
+        let c = conversion("Purchase", ConversionStatus::Active, definition());
+        let w = c.workspace_id;
+        let (s, calls) = one(&c).build_with(over_click_limit());
+        let is_click_limit =
+            |e: ApiError| e.code == ErrorCode::UpgradeRequired && e.entitlement.is_some_and(|d| d.key == "monthly_clicks");
+        assert!(is_click_limit(s.stats(w, c.id, "summary", &StatsParams::default(), "Member").await.unwrap_err()));
+        assert!(is_click_limit(s.workspace_summary(w, &StatsParams::default(), "Member").await.unwrap_err()));
+        assert!(is_click_limit(s.route_summary(w, Uuid::new_v4(), &StatsParams::default(), "Member").await.unwrap_err()));
+        assert!(calls.lock().unwrap().is_empty());
+
+        // Outsiders still learn nothing beyond not found.
+        let e = s.stats(w, c.id, "summary", &StatsParams::default(), "Outsider").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound);
     }
 
     #[tokio::test]

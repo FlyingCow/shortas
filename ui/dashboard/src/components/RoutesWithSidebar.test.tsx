@@ -18,6 +18,9 @@ jest.mock('../services/api', () => ({
       list: jest.fn(),
       listShared: jest.fn(),
     },
+    plans: {
+      swapRoute: jest.fn(),
+    },
     // The route's conversions section has tests of its own.
     conversions: {
       routeSummary: () => Promise.resolve([]),
@@ -74,6 +77,7 @@ const mockedApi = apiService as unknown as {
   routes: Record<string, jest.Mock>;
   domains: Record<string, jest.Mock>;
   clickstream: Record<string, jest.Mock>;
+  plans: Record<string, jest.Mock>;
 };
 
 const makeRoute = (id: string, link: string): any => ({
@@ -336,5 +340,94 @@ describe('RoutesWithSidebar in a workspace suspended by plan', () => {
     expect(screen.getByText('Create Route')).toBeInTheDocument();
     expect(screen.getByText('Edit Route')).toBeInTheDocument();
     expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('RoutesWithSidebar and the route limit', () => {
+  const owner = (routes: { used: number; suspended: number }, role = 'Owner') => ({
+    workspaces: [{ id: 'ws1', name: 'w', userRole: role }],
+    currentWorkspaceId: 'ws1',
+    refreshEntitlements: jest.fn().mockResolvedValue(undefined),
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: { routes: 2 } },
+      suspended: false,
+      memberUsage: { used: 0, suspended: 0 },
+      routeUsage: routes,
+      clickUsage: { used: 0, resetsAt: '2027-01-01T00:00:00Z' },
+    },
+  });
+
+  it('locks Create Route at the Owner\'s limit and says why', async () => {
+    mockWorkspaceState = owner({ used: 2, suspended: 0 });
+    renderAt('/routes');
+    const create = await screen.findByRole('button', { name: /Create Route/ });
+    expect(create).toBeDisabled();
+    expect(screen.getByTestId('plan-lock-routes')).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent("The Owner's plan allows 2 routes, and 2 are in use.");
+  });
+
+  it('keeps Create Route open below the limit', async () => {
+    mockWorkspaceState = owner({ used: 1, suspended: 0 });
+    renderAt('/routes');
+    expect(await screen.findByRole('button', { name: /Create Route/ })).toBeEnabled();
+    expect(screen.queryByTestId('plan-lock-routes')).toBeNull();
+  });
+
+  it('marks suspended routes and lets the Owner swap one in', async () => {
+    const suspended = { ...makeRoute('r2', 'second'), suspendedByPlan: true };
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, suspended] });
+    mockedApi.plans.swapRoute.mockResolvedValue(undefined);
+    mockWorkspaceState = owner({ used: 3, suspended: 1 });
+    renderAt('/routes');
+    expect(await screen.findByText('Suspended by plan')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Make second active in place of'), { target: { value: 'r1' } });
+    await waitFor(() => expect(mockedApi.plans.swapRoute).toHaveBeenCalledWith('r2', 'r1'));
+    await waitFor(() => expect(mockWorkspaceState.refreshEntitlements).toHaveBeenCalled());
+  });
+
+  it('shows no swap to members who are not the Owner', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, { ...makeRoute('r2', 'second'), suspendedByPlan: true }] });
+    mockWorkspaceState = owner({ used: 3, suspended: 1 }, 'Admin');
+    renderAt('/routes');
+    expect(await screen.findByText('Suspended by plan')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Make second active in place of')).toBeNull();
+  });
+});
+
+describe('RoutesWithSidebar route analytics over the click limit', () => {
+  const overLimit = (used: number) => ({
+    workspaces: [{ id: 'ws1', name: 'w', userRole: 'Member' }],
+    currentWorkspaceId: 'ws1',
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: { monthly_clicks: 10_000 } },
+      suspended: false,
+      memberUsage: { used: 0, suspended: 0 },
+      clickUsage: { used, resetsAt: '2027-01-01T00:00:00Z' },
+    },
+  });
+
+  it('shows the paused panel instead of charts when the Owner is over the limit', async () => {
+    mockWorkspaceState = overLimit(12_000);
+    renderAt('/routes/r1');
+    expect(await screen.findByTestId('analytics-paused')).toHaveTextContent(
+      /12,000 clicks this month, more than the 10,000.*Links keep working.*January 1/
+    );
+    expect(screen.queryByText('Total Clicks')).toBeNull();
+  });
+
+  it('shows it as soon as the API refuses analytics for the click limit', async () => {
+    mockWorkspaceState = overLimit(9_000); // entitlements not yet refreshed
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.queryByTestId('analytics-paused')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('shortas:upgrade-required', {
+        detail: { key: 'monthly_clicks', value: 10_000, usage: 10_200 },
+      }));
+    });
+    expect(await screen.findByTestId('analytics-paused')).toHaveTextContent(/10,200 clicks/);
   });
 });
