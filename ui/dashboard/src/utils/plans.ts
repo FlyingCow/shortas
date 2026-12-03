@@ -1,7 +1,13 @@
 // Plans and entitlements, as the dashboard sees them. The API is the only
 // place they are enforced: these helpers only decide what to show as locked.
 
-export type EntitlementKey = 'conversions' | 'custom_domains' | 'workspaces' | 'workspace_members';
+export type EntitlementKey =
+  | 'conversions'
+  | 'custom_domains'
+  | 'workspaces'
+  | 'workspace_members'
+  | 'routes'
+  | 'monthly_clicks';
 
 /** true/false for flags; a count, or null for unlimited, for limits. */
 export type EntitlementValue = boolean | number | null;
@@ -25,7 +31,30 @@ const LABELS: Record<EntitlementKey, string> = {
   custom_domains: 'Custom domains',
   workspaces: 'Workspaces',
   workspace_members: 'Workspace members',
+  routes: 'Routes',
+  monthly_clicks: 'Clicks this month',
 };
+
+/** An owner's clicks this calendar month (UTC). `used` is null when unknown. */
+export interface ClickUsage {
+  used: number | null;
+  resetsAt: string;
+}
+
+/**
+ * Whether analytics are paused for the click limit: only once clicks
+ * exceed it, never at it, and never while the count is unknown.
+ */
+export function isOverClickLimit(values: EntitlementValues | undefined, usage: ClickUsage | undefined | null): boolean {
+  const limit = values?.monthly_clicks;
+  if (typeof limit !== 'number' || usage?.used == null) return false;
+  return usage.used > limit;
+}
+
+/** "January 1" for the date a monthly count resets, in UTC. */
+export function formatResetDate(resetsAt: string): string {
+  return new Date(resetsAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
 
 export function entitlementLabel(key: string): string {
   return LABELS[key as EntitlementKey] ?? key.replace(/_/g, ' ');
@@ -56,6 +85,9 @@ export function formatLimit(value: EntitlementValue | undefined): string {
 /** The hint shown when the plan refuses something. */
 export function upgradeMessage(denial: EntitlementDenial): string {
   const label = entitlementLabel(denial.key);
+  if (denial.key === 'monthly_clicks' && typeof denial.value === 'number' && denial.usage !== undefined) {
+    return `Analytics are paused: ${denial.usage.toLocaleString('en-US')} clicks this month exceed your plan's ${denial.value.toLocaleString('en-US')}. Links keep working and every click is still recorded. Upgrade your plan to see analytics now.`;
+  }
   if (typeof denial.value === 'number' && denial.usage !== undefined) {
     return `${label}: your plan allows ${denial.value} and ${denial.usage} are in use. Upgrade your plan to add more.`;
   }

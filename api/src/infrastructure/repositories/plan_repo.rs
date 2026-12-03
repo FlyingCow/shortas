@@ -38,6 +38,20 @@ const RECONCILE_WORKSPACES: &str = "\
     WHERE t.id = r.id AND t.suspended_by_plan <> ($2::bigint IS NOT NULL AND r.n > $2) \
     RETURNING t.id";
 
+/// The owner's routes past the limit, by `plan_order`. Variants are not
+/// ranked: they follow their main route when served.
+fn reconcile_routes_sql() -> String {
+    format!(
+        "WITH ranked AS ( \
+            SELECT id, ROW_NUMBER() OVER (ORDER BY plan_order, id) AS n FROM ({owned}) owned) \
+         UPDATE routes t SET suspended_by_plan = ($2::bigint IS NOT NULL AND r.n > $2) \
+         FROM ranked r \
+         WHERE t.id = r.id AND t.suspended_by_plan <> ($2::bigint IS NOT NULL AND r.n > $2) \
+         RETURNING t.id",
+        owned = plan_limits::OWNED_ROUTES
+    )
+}
+
 /// Per workspace the owner owns, personal one included.
 const RECONCILE_MEMBERSHIPS: &str = "\
     WITH owned AS ( \
@@ -457,6 +471,10 @@ impl PlanRepository for PgPlanRepository {
         .await
     }
 
+    async fn route_usage(&self, owner_id: &str) -> Result<ResourceUsage> {
+        self.usage(&plan_limits::route_usage_sql(), owner_id).await
+    }
+
     async fn apply_suspensions(&self, owner_id: &str, entitlements: &Entitlements) -> Result<SuspensionChanges> {
         let limit = |key: EntitlementKey| entitlements.limit(key).map(|l| l.min(i64::MAX as u64) as i64);
         let mut tx = self.pool.begin().await.map_err(db_err)?;
@@ -477,6 +495,15 @@ impl PlanRepository for PgPlanRepository {
         }
         for domain in &changes.domains {
             queue_message(&mut tx, &OutboxMessage::sync_domain_routes(*domain)).await?;
+        }
+        changes.routes = sqlx::query_scalar(&reconcile_routes_sql())
+            .bind(owner_id)
+            .bind(limit(EntitlementKey::Routes))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        for route in &changes.routes {
+            queue_message(&mut tx, &OutboxMessage::sync_route(*route)).await?;
         }
 
         let suspend = !entitlements.enabled(EntitlementKey::Conversions);
@@ -515,12 +542,18 @@ impl PlanRepository for PgPlanRepository {
     async fn swap(&self, owner_id: &str, kind: SuspendableKind, suspended_id: Uuid, active_id: Uuid) -> Result<()> {
         // Each query returns (id, suspended_by_plan, plan_order, group) for
         // rows of the owner's; memberships must share a workspace.
+        let route_select = format!(
+            "SELECT r.id, r.suspended_by_plan, r.plan_order, NULL::uuid AS grp FROM routes r \
+             WHERE r.id = ANY($2) AND r.id IN (SELECT id FROM ({owned}) owned) FOR UPDATE",
+            owned = plan_limits::OWNED_ROUTES
+        );
         let (table, select) = match kind {
             SuspendableKind::Domain => (
                 "route_domains",
                 "SELECT id, suspended_by_plan, plan_order, NULL::uuid AS grp FROM route_domains \
                  WHERE id = ANY($2) AND owner_id = $1 AND NOT is_shared FOR UPDATE",
             ),
+            SuspendableKind::Route => ("routes", route_select.as_str()),
             SuspendableKind::Workspace => (
                 "workspaces",
                 "SELECT w.id, w.suspended_by_plan, w.plan_order, NULL::uuid AS grp FROM workspaces w \
@@ -760,12 +793,121 @@ pub(crate) mod tests {
         assert_eq!(repo.member_usage(team).await.unwrap(), ResourceUsage { used: 2, suspended: 1 });
     }
 
+    pub(crate) async fn owned_workspace(pool: &PgPool, owner: &str, kind: &str) -> Uuid {
+        let ws = Uuid::new_v4();
+        sqlx::query("INSERT INTO workspaces (id, name, type) VALUES ($1, 'w', $2)").bind(ws).bind(kind).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO user_workspaces (id, user_id, workspace_id, role) VALUES ($1, $2, $3, 'Owner')")
+            .bind(Uuid::new_v4()).bind(owner).bind(ws).execute(pool).await.unwrap();
+        ws
+    }
+
+    /// A main route (and optionally a variant of it) in `workspace`, created
+    /// `age_days` ago.
+    async fn insert_owned_route(pool: &PgPool, workspace: Option<Uuid>, owner: &str, age_days: i32, variant: bool) -> Uuid {
+        let id = Uuid::new_v4();
+        let link = id.to_string();
+        let switches: &[&str] = if variant { &["main", "b"] } else { &["main"] };
+        for switch in switches {
+            let row = if *switch == "main" { id } else { Uuid::new_v4() };
+            sqlx::query(
+                "INSERT INTO routes (id, switch, link, plan_order) VALUES ($1, $2, $3, NOW() - make_interval(days => $4))",
+            )
+            .bind(row).bind(*switch).bind(&link).bind(age_days)
+            .execute(pool).await.unwrap();
+            sqlx::query("INSERT INTO route_properties (id, route_id, workspace_id, owner_id) VALUES ($1, $2, $3, $4)")
+                .bind(Uuid::new_v4()).bind(row).bind(workspace.map(|w| w.to_string())).bind(owner)
+                .execute(pool).await.unwrap();
+        }
+        id
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn route_usage_counts_main_routes_across_owned_workspaces() {
+        let pool = test_pool().await;
+        let repo = PgPlanRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let other = insert_user(&pool).await;
+        let personal = owned_workspace(&pool, &owner, "System").await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let elsewhere = owned_workspace(&pool, &other, "User").await;
+
+        insert_owned_route(&pool, Some(personal), &owner, 3, true).await;
+        let suspended = insert_owned_route(&pool, Some(team), &owner, 2, false).await;
+        sqlx::query("UPDATE routes SET suspended_by_plan = TRUE WHERE id = $1").bind(suspended).execute(&pool).await.unwrap();
+        insert_owned_route(&pool, None, &owner, 1, false).await;
+        insert_owned_route(&pool, Some(elsewhere), &other, 1, false).await;
+
+        assert_eq!(repo.route_usage(&owner).await.unwrap(), ResourceUsage { used: 3, suspended: 1 });
+        assert_eq!(repo.route_usage(&other).await.unwrap(), ResourceUsage { used: 1, suspended: 0 });
+    }
+
+    fn route_limit(routes: Option<u64>) -> Entitlements {
+        let values = BTreeMap::from([
+            (EntitlementKey::CustomDomains, EntitlementValue::Limit(None)),
+            (EntitlementKey::Workspaces, EntitlementValue::Limit(None)),
+            (EntitlementKey::WorkspaceMembers, EntitlementValue::Limit(None)),
+            (EntitlementKey::Conversions, EntitlementValue::Flag(true)),
+            (EntitlementKey::Routes, EntitlementValue::Limit(routes)),
+        ]);
+        Entitlements::resolve("t", &values, &BTreeMap::new())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn route_downgrade_suspends_newest_and_upgrade_restores() {
+        let pool = test_pool().await;
+        let repo = PgPlanRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let personal = owned_workspace(&pool, &owner, "System").await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        // 8 routes, oldest first, alternating workspaces; the first has a variant.
+        let mut ids = Vec::new();
+        for i in 0..8 {
+            let ws = if i % 2 == 0 { personal } else { team };
+            ids.push(insert_owned_route(&pool, Some(ws), &owner, 20 - i, i == 0).await);
+        }
+        let suspended = || async {
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT r.id FROM routes r WHERE r.id = ANY($1) AND r.suspended_by_plan ORDER BY r.plan_order",
+            )
+            .bind(&ids)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+
+        let changes = repo.apply_suspensions(&owner, &route_limit(Some(5))).await.unwrap();
+        assert_eq!(changes.routes.len(), 3);
+        assert_eq!(suspended().await, ids[5..].to_vec(), "the newest three");
+        for id in &ids[5..] {
+            let queued: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM outbox_messages WHERE message_type = 'SyncRoute' AND payload LIKE $1",
+            )
+            .bind(format!("%{id}%")).fetch_one(&pool).await.unwrap();
+            assert_eq!(queued, 1, "each changed route is queued to re-send");
+        }
+        let variants: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM routes WHERE switch <> 'main' AND suspended_by_plan AND link = $1",
+        )
+        .bind(ids[0].to_string()).fetch_one(&pool).await.unwrap();
+        assert_eq!(variants, 0, "variants are not ranked");
+
+        let again = repo.apply_suspensions(&owner, &route_limit(Some(5))).await.unwrap();
+        assert!(again.routes.is_empty(), "idempotent");
+
+        let restored = repo.apply_suspensions(&owner, &route_limit(None)).await.unwrap();
+        assert_eq!(restored.routes.len(), 3);
+        assert!(suspended().await.is_empty());
+    }
+
     fn limits(domains: Option<u64>, conversions: bool) -> Entitlements {
         let values = BTreeMap::from([
             (EntitlementKey::CustomDomains, EntitlementValue::Limit(domains)),
             (EntitlementKey::Workspaces, EntitlementValue::Limit(None)),
             (EntitlementKey::WorkspaceMembers, EntitlementValue::Limit(None)),
             (EntitlementKey::Conversions, EntitlementValue::Flag(conversions)),
+            (EntitlementKey::Routes, EntitlementValue::Limit(None)),
         ]);
         Entitlements::resolve("t", &values, &BTreeMap::new())
     }
@@ -842,6 +984,34 @@ pub(crate) mod tests {
         assert_eq!(repo.swap(&owner, SuspendableKind::Domain, ids[1], ids[2]).await.unwrap_err().code, ErrorCode::ValidationError);
         let other = insert_user(&pool).await;
         assert_eq!(repo.swap(&other, SuspendableKind::Domain, ids[0], ids[1]).await.unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn route_swap_resends_both_and_is_owner_only() {
+        let pool = test_pool().await;
+        let repo = PgPlanRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let admin = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        sqlx::query("INSERT INTO user_workspaces (id, user_id, workspace_id, role) VALUES ($1, $2, $3, 'Admin')")
+            .bind(Uuid::new_v4()).bind(&admin).bind(team).execute(&pool).await.unwrap();
+        let ids = [
+            insert_owned_route(&pool, Some(team), &owner, 3, false).await,
+            insert_owned_route(&pool, Some(team), &owner, 2, false).await,
+        ];
+        repo.apply_suspensions(&owner, &route_limit(Some(1))).await.unwrap();
+
+        // Someone other than the Owner, even an Admin of the workspace, cannot swap.
+        let err = repo.swap(&admin, SuspendableKind::Route, ids[1], ids[0]).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+
+        repo.swap(&owner, SuspendableKind::Route, ids[1], ids[0]).await.unwrap();
+        let changes = repo.apply_suspensions(&owner, &route_limit(Some(1))).await.unwrap();
+        assert_eq!(changes.routes.len(), 2, "both routes flip and are queued to re-send");
+        let suspended: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM routes WHERE id = ANY($1) AND suspended_by_plan")
+            .bind(&ids[..]).fetch_all(&pool).await.unwrap();
+        assert_eq!(suspended, vec![ids[0]]);
     }
 
     #[tokio::test]

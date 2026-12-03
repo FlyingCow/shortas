@@ -68,6 +68,22 @@ pub struct DailyStats {
     pub unique_ips: i64,
 }
 
+#[async_trait::async_trait]
+impl crate::domain::traits::ClickCounter for ClickAggregatorClient {
+    async fn clicks_between(
+        &self,
+        owner_id: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> crate::domain::entities::Result<u64> {
+        let days = self
+            .get_daily_stats(Some(owner_id), None, None, Some(from), Some(to))
+            .await
+            .map_err(|e| crate::domain::entities::ApiError::external_service(e.to_string()))?;
+        Ok(days.iter().map(|d| d.total_clicks.max(0) as u64).sum())
+    }
+}
+
 /// Hourly statistics from click-aggregator-api.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct HourlyStats {

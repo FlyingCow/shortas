@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use crate::domain::entities::{ApiError, BlockedReason, OutboxMessage, Result, Route, RouteDomain, RouteStatus};
+use crate::domain::entities::{ApiError, BlockedReason, EntitlementKey, OutboxMessage, Result, Route, RouteDomain, RouteStatus};
 use crate::domain::traits::{
     DomainRepository, OutboxRepository, PaginatedResult, RouteFilters, RouteRepository,
     WorkspaceRepository,
@@ -173,8 +173,9 @@ impl RouteService {
         // Set route_id in properties for click-router lookup
         route.properties.route_id = Some(route.id.to_string());
 
-        // Create in database
-        let created = self.route_repo.create(&route).await?;
+        // Create in database, within the Owner's route limit
+        let limit = self.route_limit(&route).await?;
+        let created = self.route_repo.create(&route, limit).await?;
 
         // Propagate to click-router
         self.propagate_route(&created, &domain).await?;
@@ -298,6 +299,15 @@ impl RouteService {
         Ok(())
     }
 
+    /// The `routes` limit of the route's owner (already resolved to the
+    /// workspace Owner); `None` is unlimited.
+    async fn route_limit(&self, route: &Route) -> Result<Option<u64>> {
+        match route.properties.owner_id.as_deref() {
+            Some(owner) => self.entitlements.limit(owner, EntitlementKey::Routes).await,
+            None => Ok(None),
+        }
+    }
+
     /// Bulk create routes.
     pub async fn bulk_create(&self, mut routes: Vec<Route>, user_id: &str) -> Result<Vec<Route>> {
         // Validate all routes and resolve each one's effective owner (see
@@ -325,8 +335,17 @@ impl RouteService {
             route.properties.creator_id = Some(user_id.to_string());
         }
 
-        // Create all routes
-        let created = self.route_repo.bulk_create(&routes).await?;
+        // Create all routes, or none if any Owner would pass their limit
+        let mut limits = std::collections::BTreeMap::new();
+        for route in &routes {
+            if let Some(owner) = route.properties.owner_id.clone() {
+                if !limits.contains_key(&owner) {
+                    let limit = self.route_limit(route).await?;
+                    limits.insert(owner, limit);
+                }
+            }
+        }
+        let created = self.route_repo.bulk_create(&routes, &limits).await?;
 
         // Propagate each to click-router (TODO: batch this)
         for route in &created {
@@ -696,6 +715,21 @@ impl RouteService {
         Ok(())
     }
 
+    /// Re-send one route as it should now be served: after its own plan
+    /// suspension changed. A route or domain deleted since is skipped.
+    pub async fn sync_route(&self, route_id: Uuid) -> Result<()> {
+        let Some(route) = self.route_repo.get_by_id(route_id).await? else {
+            return Ok(());
+        };
+        let Some(domain_id) = route.domain_id else {
+            return Ok(());
+        };
+        let Some(domain) = self.domain_repo.get_by_id(domain_id).await? else {
+            return Ok(());
+        };
+        self.propagate_route(&route, &domain).await
+    }
+
     /// Re-send every route on a domain, as it should now be served: after
     /// the domain's plan suspension changed.
     pub async fn sync_domain_routes(&self, domain_id: Uuid) -> Result<()> {
@@ -804,12 +838,12 @@ fn check_not_reserved(route: &Route) -> Result<()> {
     Ok(())
 }
 
-/// The route as the router should serve it: blocked while its domain is
-/// suspended by plan. The stored status is left alone, so a user's unblock
-/// cannot lift the suspension and a restore keeps any safety block.
+/// The route as the router should serve it: blocked while it or its domain
+/// is suspended by plan. The stored status is left alone, so a user's
+/// unblock cannot lift the suspension and a restore keeps any safety block.
 fn served(route: &Route, domain: &RouteDomain) -> Route {
     let mut route = route.clone();
-    if domain.suspended_by_plan {
+    if domain.suspended_by_plan || route.suspended_by_plan {
         route.status = RouteStatus::Blocked(BlockedReason::Reasoned(PLAN_BLOCK_REASON.to_string()));
     }
     route
@@ -861,6 +895,7 @@ mod tests {
             policy: RoutingPolicy::Basic,
             properties: RouteProperties::default(),
             domain_id: Some(domain_id),
+            suspended_by_plan: false,
         }
     }
 
@@ -1157,7 +1192,7 @@ mod tests {
 
         let mut route_repo = MockRouteRepository::new();
         route_repo.expect_link_exists().returning(|_, _| Ok(false));
-        route_repo.expect_create().returning(|r| Ok(r.clone()));
+        route_repo.expect_create().returning(|r, _| Ok(r.clone()));
 
         let mut outbox_repo = MockOutboxRepository::new();
         // index_route + check_route_safety (dest is Some)
@@ -1169,6 +1204,52 @@ mod tests {
         assert_eq!(created.properties.owner_id, Some("owner-1".to_string()));
         assert_eq!(created.properties.creator_id, Some("owner-1".to_string()));
         assert_eq!(created.properties.route_id, Some(created.id.to_string()));
+    }
+
+    #[tokio::test]
+    async fn create_passes_the_owners_route_limit_and_returns_its_refusal() {
+        use crate::domain::entities::{EntitlementValue, ErrorCode, Plan};
+        use crate::domain::traits::{MockPlanRepository, UserPlan};
+
+        let route = route_with_domain(Uuid::new_v4(), "abc");
+        let mut domain_repo = MockDomainRepository::new();
+        domain_repo.expect_get_by_id().returning(|_| Ok(Some(sample_domain("owner-1"))));
+        let mut route_repo = MockRouteRepository::new();
+        route_repo.expect_link_exists().returning(|_, _| Ok(false));
+        route_repo
+            .expect_create()
+            .withf(|r, limit| r.properties.owner_id.as_deref() == Some("owner-1") && *limit == Some(3))
+            .returning(|_, _| Err(ApiError::upgrade_required("routes", serde_json::json!(3), Some(3))));
+        route_repo.expect_mark_coverage_sent().returning(|_, sent| Ok(Some(sent)));
+
+        let mut plans = MockPlanRepository::new();
+        plans.expect_user_plan().withf(|u| u == "owner-1").returning(|_| {
+            Ok(Some(UserPlan {
+                plan: Plan {
+                    id: Uuid::nil(),
+                    key: "free".into(),
+                    name: "Free".into(),
+                    price: None,
+                    is_default: true,
+                    entitlements: [(EntitlementKey::Routes, EntitlementValue::Limit(Some(3)))].into(),
+                    created_at: chrono::Utc::now(),
+                    updated_at: chrono::Utc::now(),
+                },
+                grants: vec![],
+            }))
+        });
+        let svc = RouteService::new(
+            Arc::new(route_repo),
+            Arc::new(domain_repo),
+            Arc::new(MockOutboxRepository::new()),
+            ok_click_router().await,
+            Arc::new(MockWorkspaceRepository::new()),
+            Arc::new(EntitlementService::new(Arc::new(plans), Arc::new(MockWorkspaceRepository::new()))),
+        );
+
+        let err = svc.create(route, "owner-1").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::UpgradeRequired);
+        assert_eq!(err.entitlement.unwrap().key, "routes");
     }
 
     #[tokio::test]
@@ -1186,7 +1267,7 @@ mod tests {
 
         let mut route_repo = MockRouteRepository::new();
         route_repo.expect_link_exists().returning(|_, _| Ok(false));
-        route_repo.expect_create().returning(|r| Ok(r.clone()));
+        route_repo.expect_create().returning(|r, _| Ok(r.clone()));
 
         let mut outbox_repo = MockOutboxRepository::new();
         outbox_repo.expect_create().times(2).returning(|m| Ok(m.clone()));
@@ -1437,8 +1518,8 @@ mod tests {
         for bulk in [false, true] {
             let mut route_repo = MockRouteRepository::new();
             route_repo.expect_link_exists().withf(|_, link| link == "sale-é").returning(|_, _| Ok(false));
-            route_repo.expect_create().returning(|r| Ok(r.clone()));
-            route_repo.expect_bulk_create().returning(|r| Ok(r.to_vec()));
+            route_repo.expect_create().returning(|r, _| Ok(r.clone()));
+            route_repo.expect_bulk_create().returning(|r, _| Ok(r.to_vec()));
             let mut domain_repo = MockDomainRepository::new();
             domain_repo.expect_get_by_id().returning(|_| Ok(Some(sample_domain("u"))));
             let mut outbox = MockOutboxRepository::new();
@@ -1539,6 +1620,73 @@ mod tests {
         assert_eq!(statuses.len(), 203);
         assert!(statuses.iter().all(|s| s == "Blocked"));
         assert_eq!(server.received_requests().await.unwrap().len(), 2, "sent in two batches");
+    }
+
+    // --- plan suspension of routes ---
+
+    fn suspended_route() -> Route {
+        Route { suspended_by_plan: true, ..in_workspace(Uuid::new_v4(), "u") }
+    }
+
+    fn sending_service(server: &MockServer, route: Route) -> RouteService {
+        let mut route_repo = MockRouteRepository::new();
+        route_repo.expect_get_by_id().returning(move |_| Ok(Some(route.clone())));
+        route_repo.expect_update().returning(|r| Ok(r.clone()));
+        route_repo.expect_mark_coverage_sent().returning(|_, _| Ok(None));
+        let mut domain_repo = MockDomainRepository::new();
+        domain_repo.expect_get_by_id().returning(|_| Ok(Some(sample_domain("u"))));
+        let mut workspaces = MockWorkspaceRepository::new();
+        workspaces.expect_get_by_id().returning(|id| Ok(Some(crate::domain::entities::Workspace { id, ..Default::default() })));
+        workspaces.expect_get_membership().returning(|w, u| Ok(Some(UserWorkspace::new(u.into(), w, "Owner".into()))));
+        RouteService::new(
+            Arc::new(route_repo),
+            Arc::new(domain_repo),
+            Arc::new(MockOutboxRepository::new()),
+            Arc::new(ClickRouterClient::new(&ClickRouterSettings { base_url: server.uri(), timeout_ms: 5000 }).unwrap()),
+            Arc::new(workspaces),
+            crate::application::services::entitlement_service::tests::no_entitlements(),
+        )
+    }
+
+    #[test]
+    fn served_blocks_a_suspended_route_and_keeps_stored_status() {
+        let route = suspended_route();
+        let sent = served(&route, &sample_domain("u"));
+        assert_eq!(sent.status, RouteStatus::Blocked(BlockedReason::Reasoned(PLAN_BLOCK_REASON.into())));
+        assert_eq!(route.status, RouteStatus::Active, "the stored route is untouched");
+
+        // Restored: a safety block set meanwhile is still there.
+        let mut restored = route_with_domain(Uuid::new_v4(), "a");
+        restored.status = RouteStatus::Blocked(BlockedReason::Reasoned("spam".into()));
+        assert_eq!(served(&restored, &sample_domain("u")).status, restored.status);
+    }
+
+    #[test]
+    fn suspended_route_is_never_sent_as_a_field() {
+        let json = serde_json::to_value(suspended_route()).unwrap();
+        assert!(json.get("suspended_by_plan").is_none() && json.get("suspendedByPlan").is_none());
+    }
+
+    #[tokio::test]
+    async fn sync_route_sends_a_suspended_route_as_blocked() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let svc = sending_service(&server, suspended_route());
+        svc.sync_route(Uuid::new_v4()).await.unwrap();
+        assert_eq!(sent_statuses(&server).await, ["Blocked"]);
+    }
+
+    #[tokio::test]
+    async fn unblock_on_a_suspended_route_still_sends_blocked() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let mut route = suspended_route();
+        route.status = RouteStatus::Blocked(BlockedReason::Reasoned("spam".into()));
+        let id = route.id;
+        let svc = sending_service(&server, route);
+        let saved = svc.unblock(id, "u").await.unwrap();
+        assert_eq!(saved.status, RouteStatus::Active, "the user's unblock is stored");
+        assert_eq!(sent_statuses(&server).await, ["Blocked"], "but the router still blocks it");
     }
 
     #[tokio::test]

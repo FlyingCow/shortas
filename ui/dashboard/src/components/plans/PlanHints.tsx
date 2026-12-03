@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Lock } from 'lucide-react';
-import { EntitlementKey, entitlementLabel } from '../../utils/plans';
+import { EntitlementKey, entitlementLabel, formatResetDate } from '../../utils/plans';
+import type { AnalyticsPause } from '../../hooks/useAnalyticsPaused';
 
 /** Where the plan, its limits and usage are shown. */
 export const PLAN_PAGE = '/settings#plan';
@@ -45,3 +46,27 @@ export const SuspendedWorkspaceHint: React.FC = () => (
     message="This workspace is read-only because its Owner's plan allows fewer workspaces."
   />
 );
+
+/** Shown instead of charts while the Owner is over their monthly click limit. */
+export const AnalyticsPausedPanel: React.FC<{ pause: AnalyticsPause }> = ({ pause }) => {
+  const count = (n: number) => n.toLocaleString('en-US');
+  const over = pause.used != null && pause.limit != null
+    ? `This workspace's links received ${count(pause.used)} clicks this month, more than the ${count(pause.limit)} its Owner's plan includes.`
+    : "This workspace's links received more clicks this month than its Owner's plan includes.";
+  const back = pause.resetsAt
+    ? `Analytics come back on ${formatResetDate(pause.resetsAt)}, or as soon as the plan allows more clicks.`
+    : 'Analytics come back when the month resets, or as soon as the plan allows more clicks.';
+  return (
+    <div className="card analytics-paused" role="note" data-entitlement="monthly_clicks" data-testid="analytics-paused">
+      <div className="card-body" style={{ padding: '2rem', textAlign: 'center' }}>
+        <Lock size={24} aria-hidden />
+        <h3 style={{ margin: '0.75rem 0 0.5rem' }}>Analytics are paused</h3>
+        <p className="text-muted" style={{ margin: '0 0 0.5rem' }}>{over}</p>
+        <p className="text-muted" style={{ margin: '0 0 1rem' }}>
+          Links keep working and every click is still recorded. {back}
+        </p>
+        <Link className="btn btn-primary btn-sm" to={PLAN_PAGE}>Upgrade your plan</Link>
+      </div>
+    </div>
+  );
+};

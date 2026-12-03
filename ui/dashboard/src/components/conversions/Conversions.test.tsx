@@ -590,3 +590,26 @@ describe('plan', () => {
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
   });
 });
+
+describe('conversion analytics over the click limit', () => {
+  it('pauses analytics and the event log but keeps Install', async () => {
+    api.get.mockResolvedValue(conversion({ status: 'Active' }));
+    const plan = ownerPlan(true);
+    mockEntitlements = {
+      ...plan,
+      entitlements: { ...plan.entitlements, values: { ...plan.entitlements.values, monthly_clicks: 10 } },
+      clickUsage: { used: 11, resetsAt: '2027-01-01T00:00:00Z' },
+    };
+    open('/conversions/c1/analytics');
+    expect(await screen.findByTestId('analytics-paused')).toHaveTextContent(/11 clicks this month, more than the 10/);
+    expect(api.stats).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Events' }));
+    expect(screen.getByTestId('analytics-paused')).toBeInTheDocument();
+    expect(api.events).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Install' }));
+    expect(await screen.findByText('1. Script')).toBeInTheDocument();
+    expect(screen.queryByTestId('analytics-paused')).toBeNull();
+  });
+});

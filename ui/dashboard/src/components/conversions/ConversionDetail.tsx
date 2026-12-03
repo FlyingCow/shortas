@@ -10,7 +10,8 @@ import InstallView from './InstallView';
 import LifecycleActions from './LifecycleActions';
 import StatusBadge from './StatusBadge';
 import { errorMessage } from './validation';
-import { SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from '../plans/PlanHints';
+import { AnalyticsPausedPanel, SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from '../plans/PlanHints';
+import { useAnalyticsPaused } from '../../hooks/useAnalyticsPaused';
 
 export type Tab = 'analytics' | 'install' | 'events';
 const TAB_LABELS: Record<Tab, string> = { analytics: 'Analytics', install: 'Install', events: 'Events' };
@@ -18,6 +19,8 @@ const isTab = (t: string | undefined): t is Tab => !!t && t in TAB_LABELS;
 
 const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManage, entitled = true, suspended = false }) => {
   const { id = '', tab } = useParams<{ id: string; tab?: string }>();
+  // Analytics and the event log pause while the Owner is over their click limit.
+  const analyticsPaused = useAnalyticsPaused();
   const navigate = useNavigate();
   const [conversion, setConversion] = useState<ConversionDto | null>(null);
   const [domains, setDomains] = useState<ConversionDomainDto[]>([]);
@@ -90,11 +93,12 @@ const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManag
         ))}
       </div>
 
-      {shown === 'analytics' && <ConversionAnalytics conversion={conversion} />}
+      {analyticsPaused && shown !== 'install' && <AnalyticsPausedPanel pause={analyticsPaused} />}
+      {!analyticsPaused && shown === 'analytics' && <ConversionAnalytics conversion={conversion} />}
       {shown === 'install' && (
         <InstallView conversion={conversion} domain={domain} canManage={canManage} onChange={setConversion} onTestSent={() => setTab('events')} />
       )}
-      {shown === 'events' && <EventLog conversion={conversion} />}
+      {!analyticsPaused && shown === 'events' && <EventLog conversion={conversion} />}
     </div>
   );
 };

@@ -298,9 +298,9 @@ pub async fn list_conversion_events(req: &mut Request, depot: &mut Depot, res: &
             .await?;
         let limit = req.query("limit").unwrap_or(DEFAULT_EVENTS).clamp(1, MAX_EVENTS);
         let offset = req.query("offset").unwrap_or(0).min(MAX_EVENTS_OFFSET);
-        depot
-            .app_state()
-            .map_err(|e| ApiError::internal(e.to_string()))?
+        let app_state = depot.app_state().map_err(|e| ApiError::internal(e.to_string()))?;
+        app_state.entitlement_service.require_workspace_analytics(c.workspace_id).await?;
+        app_state
             .click_aggregator
             .get_conversion_events(c.workspace_id, conversion.id, limit, offset)
             .await

@@ -41,8 +41,9 @@ import RouteConversions from './conversions/RouteConversions';
 import RouteForm from './RouteForm';
 import QRCodeDesigner from './QRCodeDesigner';
 import './DesignSystem.css';
-import { useWorkspaceSuspended } from '../hooks/useEntitlement';
-import { SuspendedWorkspaceHint } from './plans/PlanHints';
+import { useEntitlement, useWorkspaceSuspended } from '../hooks/useEntitlement';
+import { useAnalyticsPaused } from '../hooks/useAnalyticsPaused';
+import { AnalyticsPausedPanel, LockMark, SuspendedBadge, SuspendedWorkspaceHint, UpgradeHint } from './plans/PlanHints';
 
 // Route-detail widgets not covered by the shared DesignSystem.css primitives
 // (tooltip, pie legend, country bar-list, refresh badge). The stat grid,
@@ -849,9 +850,14 @@ export const routePath = (id: string, sub?: 'edit' | 'qr') =>
   `/routes/${encodeURIComponent(id)}${sub ? `/${sub}` : ''}`;
 
 const RoutesWithSidebar: React.FC = () => {
-  const { workspaces, currentWorkspaceId } = useWorkspace();
+  const { workspaces, currentWorkspaceId, refreshEntitlements } = useWorkspace();
   // The Owner's plan suspended this workspace: routes stay served, but read-only.
   const readOnly = useWorkspaceSuspended();
+  // The Owner's plan allows no more routes across their workspaces.
+  const routeLimit = useEntitlement('routes');
+  const isOwner = workspaces.find((w) => w.id === currentWorkspaceId)?.userRole === 'Owner';
+  // The Owner is over their monthly click limit: no charts until it resets.
+  const analyticsPaused = useAnalyticsPaused();
   const [routes, setRoutes] = useState<RouteDto[]>([]);
   const [domains, setDomains] = useState<DomainDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1141,6 +1147,20 @@ const RoutesWithSidebar: React.FC = () => {
     navigate('/routes/new');
   };
 
+  // Routes the plan keeps active: what a suspended one can swap with.
+  const activeRoutes = routes.filter((r) => r.id && !r.suspendedByPlan);
+
+  const handleSwapRoute = async (route: RouteDto, withId: string) => {
+    if (!route.id) return;
+    try {
+      await apiService.plans.swapRoute(route.id, withId);
+      showToast(`${route.link} will redirect again shortly. The route you chose is now suspended.`, 'success');
+      await Promise.all([fetchRoutes(), refreshEntitlements?.()]);
+    } catch (err: any) {
+      showToast(err.response?.data?.message || 'Failed to swap routes', 'error');
+    }
+  };
+
   const fetchAnalytics = useCallback(async (route: Pick<RouteDto, 'id'>) => {
     try {
       setAnalyticsLoading(true);
@@ -1381,12 +1401,27 @@ const RoutesWithSidebar: React.FC = () => {
                     <span className={`badge ${getStatusBadgeClass(route.status)}`}>
                       {getStatusDisplay(route.status)}
                     </span>
+                    {route.suspendedByPlan && (
+                      <SuspendedBadge title="Served as blocked: the Owner's plan allows fewer routes. Upgrade or swap to restore it." />
+                    )}
                     {route.code > 0 && (
                       <span className="badge badge-secondary" style={{ fontFamily: 'var(--font-family-mono)' }}>{route.code}</span>
                     )}
                   </div>
 
                   <div className="rs-route-actions">
+                    {isOwner && !readOnly && route.suspendedByPlan && activeRoutes.length > 0 && (
+                      <select
+                        className="form-control form-control-sm"
+                        aria-label={`Make ${route.link} active in place of`}
+                        value=""
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => e.target.value && handleSwapRoute(route, e.target.value)}
+                      >
+                        <option value="">Swap with…</option>
+                        {activeRoutes.map((r) => <option key={r.id} value={r.id}>{r.link}</option>)}
+                      </select>
+                    )}
                     <button
                       className="rs-action-btn qr"
                       onClick={(e) => {
@@ -1473,10 +1508,24 @@ const RoutesWithSidebar: React.FC = () => {
             {readOnly ? (
               <SuspendedWorkspaceHint />
             ) : (
-              <button className="rs-create-btn" onClick={handleCreateRoute}>
-                <Plus />
-                Create Route
-              </button>
+              <>
+                {routeLimit.locked && (
+                  <UpgradeHint
+                    entitlement="routes"
+                    message={`The Owner's plan allows ${routeLimit.value ?? 0} route${routeLimit.value === 1 ? '' : 's'}, and ${routeLimit.used ?? 0} are in use.`}
+                  />
+                )}
+                <button
+                  className="rs-create-btn"
+                  onClick={handleCreateRoute}
+                  disabled={routeLimit.locked}
+                  title={routeLimit.locked ? "The Owner's plan allows no more routes" : undefined}
+                >
+                  <Plus />
+                  Create Route
+                  {routeLimit.locked && <LockMark entitlement="routes" />}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1619,7 +1668,11 @@ const RoutesWithSidebar: React.FC = () => {
             </div>
 
             {/* Analytics Body */}
-            {analyticsLoading && !analytics ? (
+            {analyticsPaused ? (
+              <div className="route-analytics-body">
+                <AnalyticsPausedPanel pause={analyticsPaused} />
+              </div>
+            ) : analyticsLoading && !analytics ? (
               <div className="welcome-content">
                 <LoadingSpinner />
                 <p>Loading analytics...</p>

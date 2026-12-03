@@ -18,6 +18,8 @@ import { apiService, ClickStreamEvent } from '../services/api';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import Dropdown from './Dropdown';
 import LoadingSpinner from './LoadingSpinner';
+import { useAnalyticsPaused } from '../hooks/useAnalyticsPaused';
+import { AnalyticsPausedPanel } from './plans/PlanHints';
 import './DesignSystem.css';
 
 // Clickstream-specific widgets with no shared DesignSystem.css equivalent:
@@ -141,6 +143,11 @@ const Clickstream: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isLive, setIsLive] = useState(true);
+  const analyticsPaused = useAnalyticsPaused();
+  // Polling would only be refused while analytics are paused.
+  useEffect(() => {
+    if (analyticsPaused) setIsLive(false);
+  }, [analyticsPaused]);
   const [filters, setFilters] = useState<ClickstreamFilters>({
     device: 'all',
     country: 'all',
@@ -378,6 +385,21 @@ const Clickstream: React.FC = () => {
     }
     return () => stopLiveUpdates();
   }, [isLive, startLiveUpdates]);
+
+  if (analyticsPaused) {
+    return (
+      <div className="container">
+        <style>{clickstreamStyles}</style>
+        <div className="page-header">
+          <div className="page-title-section">
+            <h1 className="page-title">Clickstream</h1>
+            <p className="page-subtitle">Real-time monitoring of link clicks and visitor activity</p>
+          </div>
+        </div>
+        <AnalyticsPausedPanel pause={analyticsPaused} />
+      </div>
+    );
+  }
 
   if (loading) {
     return <LoadingSpinner />;

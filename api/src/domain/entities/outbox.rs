@@ -59,6 +59,8 @@ pub enum OutboxMessageType {
     ReconcileEntitlements,
     /// Re-send every route on a domain whose plan suspension changed.
     SyncDomainRoutes,
+    /// Re-send one route whose own plan suspension changed.
+    SyncRoute,
 }
 
 impl OutboxMessageType {
@@ -74,6 +76,7 @@ impl OutboxMessageType {
             OutboxMessageType::RemoveDomainVerification => "RemoveDomainVerification",
             OutboxMessageType::ReconcileEntitlements => "ReconcileEntitlements",
             OutboxMessageType::SyncDomainRoutes => "SyncDomainRoutes",
+            OutboxMessageType::SyncRoute => "SyncRoute",
         }
     }
 
@@ -89,6 +92,7 @@ impl OutboxMessageType {
             "PropagateConversion" => Some(OutboxMessageType::PropagateConversion),
             "ReconcileEntitlements" => Some(OutboxMessageType::ReconcileEntitlements),
             "SyncDomainRoutes" => Some(OutboxMessageType::SyncDomainRoutes),
+            "SyncRoute" => Some(OutboxMessageType::SyncRoute),
             _ => None,
         }
     }
@@ -228,6 +232,16 @@ impl OutboxMessage {
         message
     }
 
+    /// Create a message to re-send one route. Retried until delivered.
+    pub fn sync_route(route_id: Uuid) -> Self {
+        let mut message = Self::new(
+            OutboxMessageType::SyncRoute,
+            serde_json::json!({ "route_id": route_id }),
+        );
+        message.max_retries = i32::MAX;
+        message
+    }
+
     /// Create a message to publish a notification event. `idempotency_key`
     /// is set to this outbox message's own id if not already set on `event`.
     pub fn publish_notification_event(event: NotificationEvent) -> Self {
@@ -342,9 +356,12 @@ mod tests {
         let owner = OutboxMessage::reconcile_entitlements("user-1");
         let domain_id = Uuid::new_v4();
         let domain = OutboxMessage::sync_domain_routes(domain_id);
+        let route_id = Uuid::new_v4();
+        let route = OutboxMessage::sync_route(route_id);
         for (message, kind) in [
             (&owner, OutboxMessageType::ReconcileEntitlements),
             (&domain, OutboxMessageType::SyncDomainRoutes),
+            (&route, OutboxMessageType::SyncRoute),
         ] {
             assert_eq!(message.message_type, kind);
             assert_eq!(OutboxMessageType::from_str(kind.as_str()), Some(kind));
@@ -352,5 +369,6 @@ mod tests {
         }
         assert_eq!(owner.payload["owner_id"], "user-1");
         assert_eq!(domain.payload["domain_id"], domain_id.to_string());
+        assert_eq!(route.payload["route_id"], route_id.to_string());
     }
 }

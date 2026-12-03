@@ -35,6 +35,7 @@ impl PlanEnforcementService {
                 workspaces = changes.workspaces.len(),
                 memberships = changes.memberships.len(),
                 conversions = changes.conversions.len(),
+                routes = changes.routes.len(),
                 "Applied plan suspensions"
             );
         }

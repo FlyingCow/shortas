@@ -2,14 +2,24 @@ import React from 'react';
 import { CreditCard } from 'lucide-react';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
 import { PlanPriceDto } from '../../services/api';
-import { EntitlementKey, entitlementLabel, formatLimit } from '../../utils/plans';
+import { EntitlementKey, entitlementLabel, formatLimit, formatResetDate } from '../../utils/plans';
 
 const ROWS: { key: EntitlementKey; note?: string }[] = [
   { key: 'conversions' },
   { key: 'custom_domains', note: 'Shared domains do not count.' },
   { key: 'workspaces', note: 'Your personal workspace does not count.' },
   { key: 'workspace_members', note: 'Per workspace you own, pending invitations included.' },
+  { key: 'routes', note: 'Across every workspace you own, your personal one included.' },
+  { key: 'monthly_clicks', note: 'Links keep working past the limit; analytics pause until the count resets.' },
 ];
+
+function formatCount(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
+function formatIncluded(value: Parameters<typeof formatLimit>[0]): string {
+  return typeof value === 'number' ? formatCount(value) : formatLimit(value);
+}
 
 export function formatPrice(price?: PlanPriceDto | null): string {
   if (!price) return 'No charge';
@@ -50,9 +60,12 @@ const PlanCard: React.FC = () => {
                         <div className="plan-feature">{entitlementLabel(key)}</div>
                         {note && <div className="plan-note">{note}</div>}
                       </td>
-                      <td className="plan-num">{formatLimit(plan.entitlements.values[key])}</td>
+                      <td className="plan-num">{formatIncluded(plan.entitlements.values[key])}</td>
                       <td className="plan-num">
-                        {usage ? usage.used : '—'}
+                        {usage ? formatCount(usage.used) : '—'}
+                        {key === 'monthly_clicks' && plan.clickUsage && (
+                          <div className="plan-note">Resets {formatResetDate(plan.clickUsage.resetsAt)}</div>
+                        )}
                         {!!usage?.suspended && (
                           <div><span className="badge badge-warning plan-suspended">{usage.suspended} suspended</span></div>
                         )}
