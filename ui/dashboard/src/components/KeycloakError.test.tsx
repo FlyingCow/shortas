@@ -23,7 +23,7 @@ describe('KeycloakError', () => {
       />
     );
     expect(screen.getByText('Keycloak Realm Not Found')).toBeInTheDocument();
-    expect(screen.getByText(/Create "shortas-dev" realm/)).toBeInTheDocument();
+    expect(screen.getByText(/Create the "shortas-dev" realm/)).toBeInTheDocument();
   });
 
   it('classifies a misconfigured-client error', () => {

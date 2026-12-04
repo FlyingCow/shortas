@@ -82,4 +82,17 @@ describe('SettingsUnified', () => {
     const socialLogins = screen.getByRole('link', { name: /social logins/i });
     expect(socialLogins).toHaveAttribute('href', expect.stringContaining('/realms/shortas-dev/account/#/security/linked-accounts'));
   });
+
+  it('points the account links at the configured Keycloak and realm', () => {
+    window.__APP_ENV__ = { REACT_APP_KEYCLOAK_URL: 'https://auth.example.com/', REACT_APP_KEYCLOAK_REALM: 'acme' };
+    try {
+      render(<Settings />);
+      expect(screen.getByText('Change Password').closest('a')).toHaveAttribute(
+        'href', 'https://auth.example.com/realms/acme/account/#/security/signingin');
+      expect(screen.getByText('Social Logins').closest('a')).toHaveAttribute(
+        'href', 'https://auth.example.com/realms/acme/account/#/security/linked-accounts');
+    } finally {
+      delete window.__APP_ENV__;
+    }
+  });
 });

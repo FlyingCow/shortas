@@ -8,6 +8,7 @@ declare global {
       REACT_APP_ROUTE_IMAGES_BASE_URL?: string;
       REACT_APP_KEYCLOAK_URL?: string;
       REACT_APP_KEYCLOAK_CLIENT_ID?: string;
+      REACT_APP_KEYCLOAK_REALM?: string;
       REACT_APP_PROXY_API_URL?: string;
     };
   }
@@ -30,6 +31,13 @@ export const getKeycloakUrl = (): string =>
 
 export const getKeycloakClientId = (): string =>
   getRuntimeEnv('REACT_APP_KEYCLOAK_CLIENT_ID') || 'shortas-dashboard';
+
+export const getKeycloakRealm = (): string =>
+  getRuntimeEnv('REACT_APP_KEYCLOAK_REALM') || 'shortas-dev';
+
+/** The Keycloak account console of the dashboard's realm. */
+export const getAccountUrl = (): string =>
+  `${getKeycloakUrl().replace(/\/+$/, '')}/realms/${encodeURIComponent(getKeycloakRealm())}/account`;
 
 export const getProxyApiUrl = (): string =>
   getRuntimeEnv('REACT_APP_PROXY_API_URL') || 'http://localhost:8090';

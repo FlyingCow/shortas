@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Server, Settings, Database, RefreshCw } from 'lucide-react';
 import './KeycloakError.css';
+import { getKeycloakRealm } from '../config/runtimeEnv';
 
 interface KeycloakErrorProps {
   error: string;
@@ -50,7 +51,7 @@ const KeycloakError: React.FC<KeycloakErrorProps> = ({ error, onRetry, onEnableM
         ];
       case 'realm':
         return [
-          'Create "shortas-dev" realm in Keycloak admin console',
+          `Create the "${getKeycloakRealm()}" realm in the Keycloak admin console, or set REACT_APP_KEYCLOAK_REALM`,
           'Access admin console at http://localhost:8080/admin',
           'Or use mock data mode for development'
         ];

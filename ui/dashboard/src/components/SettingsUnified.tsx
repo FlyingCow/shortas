@@ -11,10 +11,8 @@ import {
 import { useTheme } from '../contexts/ThemeContext';
 import PlanCard from './plans/PlanCard';
 import './DesignSystem.css';
+import { getAccountUrl } from '../config/runtimeEnv';
 
-const KEYCLOAK_URL = process.env.REACT_APP_KEYCLOAK_URL || 'http://localhost:8080';
-const KEYCLOAK_REALM = 'shortas-dev';
-const ACCOUNT_URL = `${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}/account`;
 
 const securityStyles = `
 .sec-links {
@@ -131,7 +129,7 @@ const Settings: React.FC = () => {
           <div className="card-body">
             <div className="sec-links">
               <a
-                href={`${ACCOUNT_URL}/#/security/signingin`}
+                href={`${getAccountUrl()}/#/security/signingin`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="sec-link"
@@ -147,7 +145,7 @@ const Settings: React.FC = () => {
               </a>
 
               <a
-                href={`${ACCOUNT_URL}/#/security/linked-accounts`}
+                href={`${getAccountUrl()}/#/security/linked-accounts`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="sec-link"
