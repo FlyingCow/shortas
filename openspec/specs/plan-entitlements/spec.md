@@ -18,7 +18,7 @@ The system SHALL store plans, each with a unique key, a name, an optional price 
 - **THEN** the plan shows that price and no charge is made to anyone
 
 ### Requirement: Entitlement keys
-Entitlement keys SHALL be a fixed set defined by the system. Each key SHALL be either a flag (on or off) or a limit (a non-negative count, or unlimited). The keys SHALL be `conversions` (flag), `custom_domains`, `workspaces`, `workspace_members`, `routes` and `monthly_clicks` (limits).
+Entitlement keys SHALL be a fixed set defined by the system. Each key SHALL be either a flag (on or off) or a limit (a non-negative count, or unlimited). The keys SHALL be `conversions` and `mcp` (flags), `custom_domains`, `workspaces`, `workspace_members`, `routes` and `monthly_clicks` (limits). The seeded Pro plan SHALL have `mcp` on and the seeded Free plan SHALL have it off.
 
 #### Scenario: Unknown key rejected
 - **WHEN** an admin sets a value for a key the system does not define
@@ -35,6 +35,10 @@ Entitlement keys SHALL be a fixed set defined by the system. Each key SHALL be e
 #### Scenario: New limit keys
 - **WHEN** an admin sets `routes` to 50 and `monthly_clicks` to 10000 on a plan
 - **THEN** both values are stored and resolved for users on that plan
+
+#### Scenario: MCP access by plan
+- **WHEN** the plans are seeded
+- **THEN** Pro has `mcp` on and Free has it off, and an admin can change either or grant `mcp` to one user
 
 ### Requirement: Default plan
 Exactly one plan SHALL be the default. A user seen by the system for the first time SHALL be assigned the default plan.
@@ -78,7 +82,7 @@ A system admin SHALL be able to set a grant on a user for a single entitlement k
 - **THEN** the grant still replaces the new plan's value for its key
 
 ### Requirement: Entitlements follow the owner
-A workspace's entitlements SHALL be those of its Owner. A user-owned resource SHALL use the entitlements of the user who owns it. The plan of a member acting in a workspace SHALL NOT affect what is allowed there.
+A workspace's entitlements SHALL be those of its Owner. A user-owned resource SHALL use the entitlements of the user who owns it. The plan of a member acting in a workspace SHALL NOT affect what is allowed there. The exception is `mcp`: using the MCP server SHALL follow the entitlements of the user making the call, whichever workspace the call acts in (see the `mcp-server` specification).
 
 #### Scenario: Member on a smaller plan
 - **WHEN** a member whose plan lacks conversions acts in a workspace whose Owner's plan enables them
@@ -87,6 +91,10 @@ A workspace's entitlements SHALL be those of its Owner. A user-owned resource SH
 #### Scenario: Owner on a smaller plan
 - **WHEN** a member whose plan enables conversions acts in a workspace whose Owner's plan lacks them
 - **THEN** conversions are not available in that workspace
+
+#### Scenario: MCP follows the caller
+- **WHEN** a member whose plan lacks `mcp` uses an MCP client in a workspace whose Owner's plan has it
+- **THEN** the member's tool calls are refused with upgrade required naming `mcp`
 
 ### Requirement: Plan and usage visible to users
 A user SHALL be able to see their plan, the value of each entitlement after grants, and current usage for each limit. A workspace member SHALL be able to see which entitlements apply in that workspace.
