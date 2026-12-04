@@ -275,4 +275,33 @@ mod tests {
             other => panic!("expected conditional policy on master, got {other:?}"),
         }
     }
+
+    /// The management API's conditional policy: every criterion it can send
+    /// survives, and each rule's destination ends up on its child route.
+    #[test]
+    fn a_management_api_policy_keeps_every_criterion_and_destination() {
+        let policy: RoutingPolicy = serde_json::from_value(serde_json::json!({ "Conditional": [{
+            "key": "cond-0",
+            "dest": "https://play.example.com",
+            "condition": {
+                "default_operator": "And",
+                "country": { "in": ["US"] }, "lang": { "in": ["en"] }, "device": { "in": ["Pixel 8"] },
+                "os": { "in": ["Android"] }, "ua": { "in": ["Chrome Mobile"] },
+                "day_of_week": { "in": [1, 2] }, "day_of_month": { "in": [5] },
+                "date": { "in": ["20261224"] }, "rnd": { "gt": 30 }
+            }
+        }]}))
+        .unwrap();
+        let mut route = basic_route();
+        route.policy = policy;
+        let family = route.build_family();
+
+        assert_eq!(family[0].switch, "cond-0");
+        assert_eq!(family[0].dest.as_deref(), Some("https://play.example.com"));
+        let RoutingPolicy::Conditional(conditions) = &family[1].policy else { panic!() };
+        let stored = serde_json::to_value(&conditions[0].condition).unwrap();
+        for field in ["default_operator", "country", "lang", "device", "os", "ua", "day_of_week", "day_of_month", "date", "rnd"] {
+            assert!(stored.get(field).is_some(), "{field} lost: {stored}");
+        }
+    }
 }

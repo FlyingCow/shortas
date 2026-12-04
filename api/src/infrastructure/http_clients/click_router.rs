@@ -105,7 +105,10 @@ impl From<&Route> for ClickRouterRouteDto {
             ttl: route.ttl,
             status: route.status.as_str().to_string(),
             terminal: format!("{:?}", route.terminal),
-            policy: Some(convert_keys_to_camel_case(convert_policy_for_click_router(&route.policy))),
+            // Not camelCased: click-router-api's policy types (conditions,
+            // challenge, file) use snake_case fields and ignore unknown ones,
+            // so renamed keys such as `defaultOperator` were silently dropped.
+            policy: Some(convert_policy_for_click_router(&route.policy)),
             properties: serde_json::to_value(&route.properties)
                 .ok()
                 .map(convert_keys_to_camel_case),

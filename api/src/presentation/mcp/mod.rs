@@ -7,6 +7,7 @@
 //! discover where to sign in.
 
 pub mod errors;
+pub mod rules;
 mod server;
 pub mod telemetry;
 pub mod tools;

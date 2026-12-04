@@ -5,7 +5,7 @@ use wiremock::matchers::{method, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::test_world::{World, ME};
-use crate::domain::entities::{BlockedReason, RouteStatus};
+use crate::domain::entities::{BlockedReason, ConditionalRouting, RouteStatus, RoutingPolicy};
 
 /// A wiremock server whose click-router accepts every route.
 async fn server() -> MockServer {
@@ -324,4 +324,121 @@ async fn plan_usage_shows_mcp_access() {
     let server = server().await;
     let body = world.service(&server).await.call("get_plan_usage", json!({})).await.ok();
     assert_eq!(body["features"]["mcp"], true);
+}
+
+// Conditional rules -------------------------------------------------------------
+
+fn app_store_rules() -> Value {
+    json!([
+        { "destination": "https://apps.apple.com/app/x", "operating_systems": ["iOS"] },
+        { "destination": "https://play.google.com/store/apps/x", "operating_systems": ["Android"], "countries": ["us", "GB"] },
+    ])
+}
+
+#[tokio::test]
+async fn create_link_with_rules_routes_matching_clicks_and_sends_them_to_the_router() {
+    let world = World::default();
+    let server = server().await;
+    let body = world
+        .service(&server).await
+        .call("create_link", json!({
+            "destination": "https://me.test/app", "domain_id": world.my_domain.id, "rules": app_store_rules(),
+        }))
+        .await
+        .ok();
+    assert_eq!(body["destination"], "https://me.test/app");
+    assert_eq!(body["rules"], json!([
+        { "destination": "https://apps.apple.com/app/x", "operating_systems": ["iOS"] },
+        { "destination": "https://play.google.com/store/apps/x", "countries": ["US", "GB"], "operating_systems": ["Android"] },
+    ]));
+
+    let policy = world.saved.lock().unwrap().values().next().expect("saved").policy.clone();
+    let RoutingPolicy::Conditional { conditions } = &policy else { panic!("{policy:?}") };
+    assert_eq!(conditions[1].key, "cond-1");
+    assert_eq!(
+        serde_json::to_value(&conditions[1].condition).unwrap(),
+        json!({ "default_operator": "And", "country": { "in": ["US", "GB"] }, "os": { "in": ["Android"] } })
+    );
+    // The router gets the link once, rules with their destinations and in
+    // snake_case: click-router-api builds one route per rule from it.
+    let sent: Vec<Value> = server
+        .received_requests().await.unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "PUT")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let rule = &sent[0]["policy"]["Conditional"][1];
+    assert_eq!(rule["dest"], "https://play.google.com/store/apps/x");
+    assert_eq!(rule["condition"]["default_operator"], "And", "{rule}");
+    assert_eq!(rule["condition"]["country"], json!({ "in": ["US", "GB"] }));
+}
+
+#[tokio::test]
+async fn create_link_with_a_bad_rule_creates_nothing() {
+    let world = World::default();
+    let server = server().await;
+    let body = world
+        .service(&server).await
+        .call("create_link", json!({
+            "destination": "https://me.test/app", "domain_id": world.my_domain.id,
+            "rules": [{ "destination": "https://a.test", "percent": 30 }, { "destination": "https://b.test" }],
+        }))
+        .await
+        .err();
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert!(body["message"].as_str().unwrap().starts_with("Rule 1: give at least one criterion"), "{body}");
+    assert!(world.saved.lock().unwrap().is_empty());
+    assert_eq!(router_puts(&server).await, 0);
+}
+
+#[tokio::test]
+async fn update_link_replaces_rules_and_an_empty_list_removes_them() {
+    let world = World::default();
+    let server = server().await;
+    let mcp = world.service(&server).await;
+    let link = world.my_link.id;
+
+    let body = mcp.call("update_link", json!({ "link_id": link, "rules": app_store_rules() })).await.ok();
+    assert_eq!(body["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(body["destination"], "https://me.test/spring-sale", "other fields stay");
+    assert_eq!(body["tags"], json!(["campaign"]));
+
+    let body = mcp.call("update_link", json!({ "link_id": link, "rules": [] })).await.ok();
+    assert!(body.get("rules").is_none(), "{body}");
+    assert_eq!(world.saved.lock().unwrap()[&link].policy, RoutingPolicy::Basic);
+}
+
+#[tokio::test]
+async fn update_link_without_rules_keeps_them() {
+    let mut world = World::default();
+    world.my_link.policy = RoutingPolicy::Conditional {
+        conditions: vec![ConditionalRouting {
+            key: "mobile".into(),
+            condition: serde_json::from_value(json!({ "os": { "eq": "iOS" } })).unwrap(),
+            dest: Some("https://m.me.test".into()),
+        }],
+    };
+    let server = server().await;
+    let mcp = world.service(&server).await;
+    let read = mcp.call("get_link", json!({ "link_id": world.my_link.id })).await.ok();
+    assert_eq!(read["rules"], json!([{ "destination": "https://m.me.test", "operating_systems": ["iOS"] }]));
+
+    mcp.call("update_link", json!({ "link_id": world.my_link.id, "tags": ["new"] })).await.ok();
+    assert_eq!(world.saved.lock().unwrap()[&world.my_link.id].policy, world.my_link.policy);
+}
+
+#[tokio::test]
+async fn update_link_leaves_other_kinds_of_routing_alone() {
+    let mut world = World::default();
+    world.my_link.policy = RoutingPolicy::Mirroring;
+    let server = server().await;
+    let body = world
+        .service(&server).await
+        .call("update_link", json!({ "link_id": world.my_link.id, "rules": [] }))
+        .await
+        .err();
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert!(body["message"].as_str().unwrap().contains("Mirroring"), "{body}");
+    assert!(world.saved.lock().unwrap().is_empty());
 }

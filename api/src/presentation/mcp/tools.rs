@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::rules::{self, LinkRule};
 use super::ToolCtx;
 use crate::application::services::{personal_workspace_id, require_workspace_member, AnalyticsAccess, StatsParams};
 use crate::domain::entities::{
@@ -120,6 +121,10 @@ pub struct LinkView {
     /// The owner's plan suspended the link; it redirects to a notice page.
     pub suspended_by_plan: bool,
     pub workspace_id: Option<String>,
+    /// Conditional rules, checked in order; the first match sends the click to its destination, and clicks
+    /// that match none go to `destination`. Left out when the link has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Value>,
 }
 
 impl LinkView {
@@ -141,6 +146,7 @@ impl LinkView {
             blocked_reason,
             suspended_by_plan: route.suspended_by_plan,
             workspace_id: route.properties.workspace_id.clone(),
+            rules: rules::rule_views(&route.policy),
         }
     }
 }
@@ -596,6 +602,10 @@ pub struct CreateLinkArgs {
     pub link: NewLink,
     /// Workspace ID from list_workspaces. Defaults to the personal workspace.
     pub workspace_id: Option<String>,
+    /// Conditional rules, at most 20, checked in order: a click goes to the destination of the first rule it
+    /// matches, or to `destination` when it matches none. E.g. iOS visitors to the App Store, Android visitors
+    /// to Google Play.
+    pub rules: Option<Vec<LinkRule>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -614,6 +624,9 @@ pub struct UpdateLinkArgs {
     pub destination: Option<String>,
     /// New tags, replacing the current ones.
     pub tags: Option<Vec<String>>,
+    /// New conditional rules, replacing all current ones (get_link shows them); an empty list removes them.
+    /// Leave out to keep the current rules.
+    pub rules: Option<Vec<LinkRule>>,
 }
 
 fn check_destination(destination: &str) -> Result<String, ApiError> {
@@ -671,7 +684,10 @@ async fn new_route(ctx: &ToolCtx, link: NewLink, workspace: Uuid, owner: &str) -
 pub async fn create_link(ctx: &ToolCtx, args: CreateLinkArgs) -> ToolResult {
     let workspace = resolve_workspace(ctx, args.workspace_id.as_deref()).await?;
     let owner = ctx.app.entitlement_service.owner_of(workspace).await?;
-    let (route, domain) = new_route(ctx, args.link, workspace, &owner).await?;
+    let (mut route, domain) = new_route(ctx, args.link, workspace, &owner).await?;
+    if let Some(rules) = &args.rules {
+        route.policy = rules::policy_for(rules, check_destination)?;
+    }
     let created = ctx.app.route_service.create(route, &ctx.user.id).await?;
     ok(LinkView::new(&created, Some(&domain.name)))
 }
@@ -765,11 +781,18 @@ pub async fn bulk_create_links(ctx: &ToolCtx, args: BulkCreateLinksArgs) -> Tool
 }
 
 pub async fn update_link(ctx: &ToolCtx, args: UpdateLinkArgs) -> ToolResult {
-    if args.destination.is_none() && args.tags.is_none() {
-        return Err(ApiError::validation("Give a new destination or tags"));
+    if args.destination.is_none() && args.tags.is_none() && args.rules.is_none() {
+        return Err(ApiError::validation("Give a new destination, tags or rules"));
     }
     let destination = args.destination.as_deref().map(check_destination).transpose()?;
+    let policy = args.rules.as_deref().map(|r| rules::policy_for(r, check_destination)).transpose()?;
     let existing = load_link(ctx, &args.link_id).await?;
+    if policy.is_some() && !rules::rules_editable(&existing.policy) {
+        return Err(ApiError::validation(format!(
+            "This link uses {} routing, set up outside these tools; its rules cannot be changed here",
+            existing.policy.policy_type()
+        )));
+    }
     // Start from the stored link so everything not given, status included, stays as it is.
     let mut updated = existing.clone();
     if let Some(destination) = destination {
@@ -777,6 +800,9 @@ pub async fn update_link(ctx: &ToolCtx, args: UpdateLinkArgs) -> ToolResult {
     }
     if let Some(tags) = clean_tags(args.tags) {
         updated.properties.tags = Some(tags);
+    }
+    if let Some(policy) = policy {
+        updated.policy = policy;
     }
     let saved = ctx.app.route_service.update(existing.id, updated, &ctx.user.id).await?;
     let view = link_views(ctx, std::slice::from_ref(&saved)).await?.pop();

@@ -98,9 +98,12 @@ impl From<&crate::model::condition::Condition> for common::Condition {
             }),
             ua: cond.ua.as_ref().map(|v| convert_string_condition(v)),
             os: cond.os.as_ref().map(|v| convert_string_condition(v)),
-            device: None, // Internal model doesn't have device
-            lang: None,   // Internal model doesn't have lang
-            country: None, // Internal model doesn't have country
+            device: cond.device.as_ref().map(convert_string_condition),
+            lang: cond.lang.as_ref().map(|v| match v {
+                crate::model::condition::Lang::EQ(v) => common::StringCondition::Eq(v.clone()),
+                crate::model::condition::Lang::IN(v) => common::StringCondition::In(v.clone()),
+            }),
+            country: cond.country.as_ref().map(convert_string_condition),
             date: cond.date.as_ref().map(|v| convert_date_condition(v)),
             rnd: cond.rnd.as_ref().map(|v| convert_numeric_condition(v)),
             day_of_week: cond.day_of_week.as_ref().map(|v| convert_numeric_condition(v)),
@@ -149,6 +152,28 @@ impl StringConditionLike for crate::model::condition::OS {
             crate::model::condition::OS::Starts(v) => common::StringCondition::Starts(v.clone()),
             crate::model::condition::OS::Ends(v) => common::StringCondition::Ends(v.clone()),
             crate::model::condition::OS::IN(v) => common::StringCondition::In(v.clone()),
+        }
+    }
+}
+
+impl StringConditionLike for crate::model::condition::Device {
+    fn to_common(&self) -> common::StringCondition {
+        match self {
+            crate::model::condition::Device::EQ(v) => common::StringCondition::Eq(v.clone()),
+            crate::model::condition::Device::Starts(v) => common::StringCondition::Starts(v.clone()),
+            crate::model::condition::Device::Ends(v) => common::StringCondition::Ends(v.clone()),
+            crate::model::condition::Device::IN(v) => common::StringCondition::In(v.clone()),
+        }
+    }
+}
+
+impl StringConditionLike for crate::model::condition::Country {
+    fn to_common(&self) -> common::StringCondition {
+        match self {
+            crate::model::condition::Country::EQ(v) => common::StringCondition::Eq(v.clone()),
+            crate::model::condition::Country::Starts(v) => common::StringCondition::Starts(v.clone()),
+            crate::model::condition::Country::Ends(v) => common::StringCondition::Ends(v.clone()),
+            crate::model::condition::Country::IN(v) => common::StringCondition::In(v.clone()),
         }
     }
 }
@@ -332,6 +357,25 @@ impl From<&common::Condition> for crate::model::condition::Condition {
             }),
             ua: cond.ua.as_ref().map(|v| convert_to_internal_ua(v)),
             os: cond.os.as_ref().map(|v| convert_to_internal_os(v)),
+            device: cond.device.as_ref().map(|v| match v {
+                common::StringCondition::Eq(v) => crate::model::condition::Device::EQ(v.clone()),
+                common::StringCondition::Starts(v) => crate::model::condition::Device::Starts(v.clone()),
+                common::StringCondition::Ends(v) => crate::model::condition::Device::Ends(v.clone()),
+                common::StringCondition::In(v) => crate::model::condition::Device::IN(v.clone()),
+            }),
+            lang: cond.lang.as_ref().map(|v| match v {
+                common::StringCondition::In(v) => crate::model::condition::Lang::IN(v.clone()),
+                // The router only compares languages exactly.
+                common::StringCondition::Eq(v)
+                | common::StringCondition::Starts(v)
+                | common::StringCondition::Ends(v) => crate::model::condition::Lang::EQ(v.clone()),
+            }),
+            country: cond.country.as_ref().map(|v| match v {
+                common::StringCondition::Eq(v) => crate::model::condition::Country::EQ(v.clone()),
+                common::StringCondition::Starts(v) => crate::model::condition::Country::Starts(v.clone()),
+                common::StringCondition::Ends(v) => crate::model::condition::Country::Ends(v.clone()),
+                common::StringCondition::In(v) => crate::model::condition::Country::IN(v.clone()),
+            }),
             date: cond.date.as_ref().map(|v| convert_to_internal_date(v)),
             rnd: cond.rnd.as_ref().map(|v| convert_to_internal_rnd(v)),
             day_of_week: cond.day_of_week.as_ref().map(|v| convert_to_internal_day_of_week(v)),
