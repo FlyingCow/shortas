@@ -33,6 +33,8 @@
 - [x] 4.6 Add the error mapping from `ApiError` to MCP tool error results, keeping entitlement key, limit and usage for upgrade-required errors; verify with unit tests for validation, forbidden, not-found, conflict and upgrade-required errors
 - [x] 4.7 Add per-tool tracing spans (tool, user, workspace, outcome, duration) and a per-tool call counter; verify spans appear in test log output
 
+- [x] 4.8 Add the `mcp` flag entitlement (migration: Pro on, Free off; dashboard plan card row) and refuse every tool call without it, before the tool runs, with an upgrade-required error naming `mcp`; verify with tests that a plan without it refuses every tool and changes nothing while `tools/list` still works, that `get_plan_usage` reports it, and the database tests against the migrated schema
+
 ## 5. Read tools
 
 - [x] 5.1 Implement `list_workspaces` and `list_domains` (including shared domains); verify with tests that a user only sees their own workspaces and usable domains

@@ -7,7 +7,7 @@ Lets customers use Shortas from any MCP client (such as Claude.ai, Claude Deskto
 ## ADDED Requirements
 
 ### Requirement: Remote MCP endpoint
-The management API SHALL serve an MCP server over the Streamable HTTP transport at `/mcp` on the API's public origin. It SHALL be available to every customer, whatever their plan.
+The management API SHALL serve an MCP server over the Streamable HTTP transport at `/mcp` on the API's public origin. Any signed-in customer SHALL be able to connect and list the tools; calling them requires the `mcp` entitlement (see "MCP access requires the plan entitlement").
 
 #### Scenario: Client connects with a valid token
 - **WHEN** an MCP client sends an `initialize` request to `/mcp` with a valid access token
@@ -16,6 +16,21 @@ The management API SHALL serve an MCP server over the Streamable HTTP transport 
 #### Scenario: Client lists tools
 - **WHEN** an initialized client requests the tool list
 - **THEN** the server returns exactly the v1 tools defined in this spec, each with a description and an input schema
+
+### Requirement: MCP access requires the plan entitlement
+Every tool call SHALL be refused with an upgrade-required tool error naming `mcp` unless the signed-in user's own plan, or a grant to them, has the `mcp` entitlement on. The check SHALL use the caller's entitlements, not those of the workspace the tool acts in, and SHALL happen before the tool reads or changes anything. The error message SHALL say that the plan does not include AI assistant access and that upgrading to Pro enables it.
+
+#### Scenario: Free plan
+- **WHEN** a user on the Free plan calls `create_link`
+- **THEN** the tool fails with an upgrade-required error naming `mcp`, and no link is created
+
+#### Scenario: Pro plan
+- **WHEN** a user on the Pro plan calls `search_links`
+- **THEN** the tool runs as specified
+
+#### Scenario: Connecting without the entitlement
+- **WHEN** a user on the Free plan connects an MCP client
+- **THEN** sign-in, initialization and the tool list succeed, so the agent can explain why its tool calls are refused
 
 ### Requirement: Unauthenticated requests are challenged
 A request to `/mcp` without a valid access token SHALL be refused with HTTP 401 and a `WWW-Authenticate: Bearer` header whose `resource_metadata` parameter gives the URL of the API's protected-resource metadata.
@@ -179,7 +194,7 @@ The server SHALL provide `get_conversion_summary`, returning a workspace's conve
 - **THEN** the tool fails with an upgrade-required error naming `conversions`
 
 ### Requirement: Plan usage
-The server SHALL provide `get_plan_usage`, returning the owner's plan name and, for each limited entitlement of a workspace, its limit and current usage, including routes and clicks this month.
+The server SHALL provide `get_plan_usage`, returning the owner's plan name and, for each limited entitlement of a workspace, its limit and current usage, including routes and clicks this month, and whether the conversions and MCP features are on.
 
 #### Scenario: Agent checks headroom before bulk create
 - **WHEN** `get_plan_usage` is called for a workspace

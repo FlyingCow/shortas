@@ -41,11 +41,13 @@ pub struct Plans {
     pub monthly_clicks_limit: Option<u64>,
     pub clicks_used: u64,
     pub conversions: bool,
+    /// Whether the plan includes MCP access.
+    pub mcp: bool,
 }
 
 impl Default for Plans {
     fn default() -> Self {
-        Self { routes_limit: Some(500), routes_used: 40, monthly_clicks_limit: Some(10_000), clicks_used: 1_200, conversions: true }
+        Self { routes_limit: Some(500), routes_used: 40, monthly_clicks_limit: Some(10_000), clicks_used: 1_200, conversions: true, mcp: true }
     }
 }
 
@@ -185,6 +187,7 @@ impl World {
                 (EntitlementKey::MonthlyClicks, EntitlementValue::Limit(p.monthly_clicks_limit)),
                 (EntitlementKey::WorkspaceMembers, EntitlementValue::Limit(Some(3))),
                 (EntitlementKey::Conversions, EntitlementValue::Flag(p.conversions)),
+                (EntitlementKey::Mcp, EntitlementValue::Flag(p.mcp)),
             ]
             .into(),
             created_at: Utc::now(),

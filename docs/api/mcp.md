@@ -11,7 +11,7 @@ Shortas has a remote [MCP](https://modelcontextprotocol.io) server, so assistant
 https://<api-host>/mcp
 ```
 
-You sign in with your Shortas account, and the assistant can then do what you can do in the dashboard, within your plan, and nothing more. It works on every plan.
+You sign in with your Shortas account, and the assistant can then do what you can do in the dashboard, within your plan, and nothing more. It is part of the **Pro** plan: on other plans you can connect, but the assistant is told your plan does not include it.
 
 ## Connect
 
@@ -62,6 +62,7 @@ Some things to ask:
 
 ## Limits
 
+- **Pro plan**: using the tools needs your own plan to include AI assistant access, even in a workspace someone else owns.
 - **Plan limits apply** as in the dashboard. When a limit is reached, the assistant is told which one, the limit and your usage, so it can tell you what to upgrade.
 - **Rate limit**: your assistant and your dashboard share one budget of 300 requests a minute.
 - **Roles apply**: in a shared workspace, Members can read links and stats; creating and changing links needs the Owner or Admin role.

@@ -285,3 +285,43 @@ async fn exactly_the_v1_tools_are_exposed() {
         }
     }
 }
+
+// Plan: the `mcp` entitlement ------------------------------------------------
+
+#[tokio::test]
+async fn a_plan_without_mcp_refuses_every_tool_but_still_lists_them() {
+    let mut world = World::default();
+    world.plans.mcp = false;
+    let server = server().await;
+    let mcp = world.service(&server).await;
+
+    let tools = mcp.tools().await;
+    assert_eq!(tools.len(), 12, "clients can connect and see what Pro unlocks");
+    let link = json!({ "link_id": world.my_link.id });
+    let calls = [
+        ("list_workspaces", json!({})),
+        ("search_links", json!({})),
+        ("get_link", link.clone()),
+        ("get_plan_usage", json!({})),
+        ("create_link", json!({ "destination": "https://me.test/x", "domain_id": world.my_domain.id })),
+        ("bulk_create_links", json!({ "links": batch(&world, 2) })),
+        ("update_link", json!({ "link_id": world.my_link.id, "destination": "https://me.test/y" })),
+    ];
+    for (tool, args) in calls {
+        let body = mcp.call(tool, args).await.err();
+        assert_eq!(body["code"], "UPGRADE_REQUIRED", "{tool}");
+        assert_eq!(body["entitlement"]["key"], "mcp", "{tool}");
+        assert_eq!(body["entitlement"]["value"], false, "{tool}");
+        assert!(body["message"].as_str().unwrap().contains("Upgrade to Pro"), "{tool}: {body}");
+    }
+    assert!(world.saved.lock().unwrap().is_empty(), "nothing was changed");
+    assert_eq!(router_puts(&server).await, 0);
+}
+
+#[tokio::test]
+async fn plan_usage_shows_mcp_access() {
+    let world = World::default();
+    let server = server().await;
+    let body = world.service(&server).await.call("get_plan_usage", json!({})).await.ok();
+    assert_eq!(body["features"]["mcp"], true);
+}

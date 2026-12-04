@@ -50,7 +50,7 @@ impl ShortasMcp {
     )]
     async fn list_workspaces(&self, Extension(parts): Parts) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
-        Ok(run_tool("list_workspaces", &ctx.user.id, None, tools::list_workspaces(&ctx)).await)
+        Ok(run_tool("list_workspaces", &ctx.user.id, None, tools::gated(&ctx, tools::list_workspaces(&ctx))).await)
     }
 
     #[tool(
@@ -60,7 +60,7 @@ impl ShortasMcp {
     async fn list_domains(&self, Extension(parts): Parts, Parameters(args): Parameters<WorkspaceArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("list_domains", &ctx.user.id, ws.as_deref(), tools::list_domains(&ctx, args)).await)
+        Ok(run_tool("list_domains", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::list_domains(&ctx, args))).await)
     }
 
     #[tool(
@@ -70,7 +70,7 @@ impl ShortasMcp {
     async fn search_links(&self, Extension(parts): Parts, Parameters(args): Parameters<SearchLinksArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("search_links", &ctx.user.id, ws.as_deref(), tools::search_links(&ctx, args)).await)
+        Ok(run_tool("search_links", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::search_links(&ctx, args))).await)
     }
 
     #[tool(
@@ -79,7 +79,7 @@ impl ShortasMcp {
     )]
     async fn get_link(&self, Extension(parts): Parts, Parameters(args): Parameters<LinkArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
-        Ok(run_tool("get_link", &ctx.user.id, None, tools::get_link(&ctx, args)).await)
+        Ok(run_tool("get_link", &ctx.user.id, None, tools::gated(&ctx, tools::get_link(&ctx, args))).await)
     }
 
     #[tool(
@@ -88,7 +88,7 @@ impl ShortasMcp {
     )]
     async fn get_link_stats(&self, Extension(parts): Parts, Parameters(args): Parameters<LinkStatsArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
-        Ok(run_tool("get_link_stats", &ctx.user.id, None, tools::get_link_stats(&ctx, args)).await)
+        Ok(run_tool("get_link_stats", &ctx.user.id, None, tools::gated(&ctx, tools::get_link_stats(&ctx, args))).await)
     }
 
     #[tool(
@@ -98,7 +98,7 @@ impl ShortasMcp {
     async fn get_workspace_top_links(&self, Extension(parts): Parts, Parameters(args): Parameters<TopLinksArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("get_workspace_top_links", &ctx.user.id, ws.as_deref(), tools::get_workspace_top_links(&ctx, args)).await)
+        Ok(run_tool("get_workspace_top_links", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::get_workspace_top_links(&ctx, args))).await)
     }
 
     #[tool(
@@ -108,7 +108,7 @@ impl ShortasMcp {
     async fn get_conversion_summary(&self, Extension(parts): Parts, Parameters(args): Parameters<ConversionSummaryArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("get_conversion_summary", &ctx.user.id, ws.as_deref(), tools::get_conversion_summary(&ctx, args)).await)
+        Ok(run_tool("get_conversion_summary", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::get_conversion_summary(&ctx, args))).await)
     }
 
     #[tool(
@@ -118,7 +118,7 @@ impl ShortasMcp {
     async fn get_plan_usage(&self, Extension(parts): Parts, Parameters(args): Parameters<WorkspaceArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("get_plan_usage", &ctx.user.id, ws.as_deref(), tools::get_plan_usage(&ctx, args)).await)
+        Ok(run_tool("get_plan_usage", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::get_plan_usage(&ctx, args))).await)
     }
 
     #[tool(
@@ -127,7 +127,7 @@ impl ShortasMcp {
     )]
     async fn get_qr_code(&self, Extension(parts): Parts, Parameters(args): Parameters<LinkArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
-        Ok(run_tool("get_qr_code", &ctx.user.id, None, tools::get_qr_code(&ctx, args)).await)
+        Ok(run_tool("get_qr_code", &ctx.user.id, None, tools::gated(&ctx, tools::get_qr_code(&ctx, args))).await)
     }
 
     #[tool(
@@ -137,7 +137,7 @@ impl ShortasMcp {
     async fn create_link(&self, Extension(parts): Parts, Parameters(args): Parameters<CreateLinkArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("create_link", &ctx.user.id, ws.as_deref(), tools::create_link(&ctx, args)).await)
+        Ok(run_tool("create_link", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::create_link(&ctx, args))).await)
     }
 
     #[tool(
@@ -147,7 +147,7 @@ impl ShortasMcp {
     async fn bulk_create_links(&self, Extension(parts): Parts, Parameters(args): Parameters<BulkCreateLinksArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
         let ws = args.workspace_id.clone();
-        Ok(run_tool("bulk_create_links", &ctx.user.id, ws.as_deref(), tools::bulk_create_links(&ctx, args)).await)
+        Ok(run_tool("bulk_create_links", &ctx.user.id, ws.as_deref(), tools::gated(&ctx, tools::bulk_create_links(&ctx, args))).await)
     }
 
     #[tool(
@@ -156,7 +156,7 @@ impl ShortasMcp {
     )]
     async fn update_link(&self, Extension(parts): Parts, Parameters(args): Parameters<UpdateLinkArgs>) -> Outcome {
         let ctx = ToolCtx::from_parts(&parts)?;
-        Ok(run_tool("update_link", &ctx.user.id, None, tools::update_link(&ctx, args)).await)
+        Ok(run_tool("update_link", &ctx.user.id, None, tools::gated(&ctx, tools::update_link(&ctx, args))).await)
     }
 }
 

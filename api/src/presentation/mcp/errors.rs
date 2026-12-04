@@ -42,6 +42,8 @@ fn error_body(err: &ApiError) -> Value {
 /// obvious from the message alone.
 fn explain(err: &ApiError) -> String {
     match err.code {
+        // The caller's own plan, not a workspace owner's: the message says what to do.
+        ErrorCode::UpgradeRequired if err.entitlement.as_ref().is_some_and(|d| d.key == "mcp") => err.message.clone(),
         ErrorCode::UpgradeRequired => format!(
             "{}. The workspace owner can upgrade their Shortas plan to allow this.",
             err.message.trim_end_matches('.')

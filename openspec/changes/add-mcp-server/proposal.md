@@ -6,7 +6,7 @@ Customers increasingly work from AI clients (Claude.ai, Claude Desktop, Cursor) 
 
 ## What Changes
 
-- Add a remote MCP endpoint (`/mcp`, Streamable HTTP) to the management API, available to every customer.
+- Add a remote MCP endpoint (`/mcp`, Streamable HTTP) to the management API. Using its tools is a plan feature: a new `mcp` entitlement flag, on for Pro and off for Free.
 - Authorize MCP clients with OAuth 2.1 using Keycloak as the authorization server: the API publishes protected-resource metadata, answers unauthenticated MCP requests with a challenge pointing to it, and accepts the same Keycloak access tokens the API already validates.
 - Upgrade Keycloak from 22/23 to the current 26.x release in every environment (nothing is live yet), so MCP clients can register through current standards.
 - Configure Keycloak so MCP clients can register and obtain tokens for the API (client registration, audience mapping, consent screen).
@@ -23,8 +23,7 @@ Customers increasingly work from AI clients (Claude.ai, Claude Desktop, Cursor) 
 - `mcp-server`: the remote MCP interface to Shortas: how MCP clients are authorized, which tools exist and what each does, and how tool calls are scoped to the user's workspaces and plan.
 
 ### Modified Capabilities
-<!-- None. Plan enforcement and analytics gating already apply to every action regardless of
-     surface; the MCP server must honor them but does not change them. -->
+- `plan-entitlements`: adds the `mcp` flag to the fixed set of entitlement keys, seeded on for Pro and off for Free. Plan enforcement and analytics gating otherwise apply unchanged to MCP tool calls.
 
 ## Impact
 
@@ -32,4 +31,5 @@ Customers increasingly work from AI clients (Claude.ai, Claude Desktop, Cursor) 
 - **Dependencies**: `rmcp` (official Rust MCP SDK) with its Streamable HTTP server transport.
 - **Auth / infra**: Keycloak upgrade to 26.x in `infra/custom`, `infra/hetzner` and the AWS Terraform image default, including hostname/proxy settings, the custom login and account themes, and the dashboard's `keycloak-js`; realm changes (client metadata documents and/or dynamic client registration, audience mapper, consent), reflected in `infra/custom/keycloak/realm-export.json` and each environment's realm; ALB/reverse-proxy routing for `/mcp` and `/.well-known/oauth-protected-resource`.
 - **Operations**: a new traffic source on the API subject to the existing rate limiter; MCP calls should be distinguishable in logs and metrics.
+- **Data**: migration seeding the `mcp` entitlement for the Free and Pro plans; the dashboard's plan card lists it.
 - **Docs**: customer-facing instructions for connecting an MCP client.

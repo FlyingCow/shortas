@@ -95,6 +95,12 @@ Controllers are refactored to call them with no behavior change (existing contro
 - `get_link_stats` composes the existing route stats, time series, geo, device and browser queries into one response, truncating breakdowns to the top 10 to bound response size.
 - `get_qr_code` checks access via `RouteService::get_by_id`, then calls `MinioService::get_qr_download_url` with the route's owner ID. `Some` → return the presigned SVG URL and its expiry; `None` → a non-error result stating no QR code has been saved and that it can be designed in the dashboard. No rendering and no new dependency.
 
+### 5a. MCP access is a plan entitlement
+
+`mcp` is a flag entitlement (seeded on for Pro, off for Free) checked against the **caller's own** plan and grants, not the plan of the workspace's owner: the feature is the person's use of an assistant, whichever workspace it acts in. A Pro owner's Free members therefore need their own Pro plan or an `mcp` grant.
+
+The check runs at the start of every tool call (`tools::gated`), not at the HTTP layer: sign-in, `initialize` and `tools/list` succeed for everyone, so the client connects normally and the agent receives an upgrade-required tool error it can explain ("upgrade to Pro"), rather than an opaque 403 that clients show as a broken connector. The gate runs before the tool reads or writes anything.
+
 ### 6. Observability
 
 Every tool call logs a span with tool name, user ID, workspace ID, outcome and duration, and increments a per-tool counter, so MCP traffic is distinguishable from dashboard traffic.

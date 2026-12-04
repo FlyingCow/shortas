@@ -35,6 +35,27 @@ const TOP_N: usize = 10;
 pub const NOT_SET_UP: &str = "Your Shortas account is not set up yet. Open the Shortas dashboard once to set it up, \
 then try again, or pass a workspace_id from list_workspaces.";
 
+pub const MCP_NOT_IN_PLAN: &str = "Your Shortas plan does not include using Shortas from AI assistants (MCP). \
+Upgrade to Pro in the Shortas dashboard to use these tools.";
+
+/// Refused with upgrade required unless the caller's own plan includes the
+/// `mcp` entitlement. Checked on every tool call, so a client can still connect
+/// and list tools, and the agent can tell the user why calls fail.
+pub async fn require_mcp(ctx: &ToolCtx) -> Result<(), ApiError> {
+    if ctx.app.entitlement_service.resolve(&ctx.user.id).await?.enabled(EntitlementKey::Mcp) {
+        return Ok(());
+    }
+    let mut err = ApiError::upgrade_required(EntitlementKey::Mcp.as_str(), json!(false), None);
+    err.message = MCP_NOT_IN_PLAN.to_string();
+    Err(err)
+}
+
+/// Runs `call` only once [`require_mcp`] allows it.
+pub async fn gated(ctx: &ToolCtx, call: impl std::future::Future<Output = ToolResult>) -> ToolResult {
+    require_mcp(ctx).await?;
+    call.await
+}
+
 fn ok(value: impl Serialize) -> ToolResult {
     let value = serde_json::to_value(value).map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(CallToolResult::structured(value))
@@ -514,7 +535,10 @@ pub async fn get_plan_usage(ctx: &ToolCtx, args: WorkspaceArgs) -> ToolResult {
                 "used": summary.member_usage.used,
             },
         },
-        "features": { "conversions": summary.entitlements.enabled(EntitlementKey::Conversions) },
+        "features": {
+            "conversions": summary.entitlements.enabled(EntitlementKey::Conversions),
+            "mcp": summary.entitlements.enabled(EntitlementKey::Mcp),
+        },
         "note": "Limits are the workspace owner's; null means unlimited. Route usage counts all the owner's workspaces.",
     }))
 }
