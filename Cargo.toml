@@ -51,12 +51,15 @@ aws-sdk-s3 = "1.25.0"
 aws-sdk-sesv2 = "1.25.0"
 
 # HTTP and web framework
-salvo = { version = "0.84.0", features = ["oapi", "jwt-auth", "rate-limiter", "cors"] }
+salvo = { version = "0.84.0", features = ["oapi", "jwt-auth", "rate-limiter", "cors", "tower-compat"] }
 http = "1.1.0"
 reqwest = { version = "0.12.0", features = ["json"] }
 
 # Messaging
 lapin = "2.5"
+
+# MCP server (Streamable HTTP)
+rmcp = { version = "3.12.1", features = ["server", "macros", "transport-streamable-http-server"] }
 
 # Utilities
 uuid = { version = "1.8.0", features = ["v4", "serde"] }

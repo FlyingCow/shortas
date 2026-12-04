@@ -35,6 +35,50 @@ pub struct Settings {
     pub shared_domains: SharedDomainsSettings,
     #[serde(default)]
     pub email: EmailSettings,
+    #[serde(default)]
+    pub mcp: McpSettings,
+}
+
+/// Remote MCP server (`/mcp`) settings.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct McpSettings {
+    /// Serve `/mcp` and the protected-resource metadata. Off unless enabled.
+    pub enabled: bool,
+    /// Public URL of the MCP endpoint, advertised as the protected resource
+    /// (e.g. `https://api.example.com/mcp`). Required when enabled.
+    pub resource_url: String,
+    /// `Host` header values `/mcp` accepts (DNS-rebinding protection). Empty
+    /// means just the host of `resource_url`.
+    pub allowed_hosts: Vec<String>,
+    /// Scopes advertised as `scopes_supported`; omitted when empty.
+    pub scopes: Vec<String>,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            resource_url: String::new(),
+            allowed_hosts: Vec::new(),
+            scopes: Vec::new(),
+        }
+    }
+}
+
+impl McpSettings {
+    /// The hosts `/mcp` accepts: the configured list, or else the host of
+    /// `resource_url`.
+    pub fn effective_allowed_hosts(&self) -> Vec<String> {
+        if !self.allowed_hosts.is_empty() {
+            return self.allowed_hosts.clone();
+        }
+        url::Url::parse(&self.resource_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string()))
+            .into_iter()
+            .collect()
+    }
 }
 
 /// Shared domains settings.
@@ -391,6 +435,15 @@ impl Settings {
 
     /// Reject settings the service cannot run with.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.mcp.enabled {
+            let ok = url::Url::parse(&self.mcp.resource_url)
+                .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
+            if !ok {
+                return Err(ConfigError::Message(
+                    "mcp.resource_url must be the public http(s) URL of /mcp when mcp.enabled (set APP__MCP__RESOURCE_URL)".into(),
+                ));
+            }
+        }
         if self.domain_verifier.txt_secret.trim().is_empty() {
             return Err(ConfigError::Message(
                 "domain_verifier.txt_secret is required (set APP__DOMAIN_VERIFIER__TXT_SECRET)".into(),
@@ -421,6 +474,7 @@ impl Default for Settings {
             rabbitmq: RabbitMqSettings::default(),
             shared_domains: SharedDomainsSettings::default(),
             email: EmailSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -428,6 +482,32 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_is_off_by_default() {
+        assert!(!Settings::default().mcp.enabled);
+    }
+
+    #[test]
+    fn enabled_mcp_needs_a_resource_url() {
+        let mut settings = Settings::default();
+        settings.domain_verifier.txt_secret = "x".into();
+        settings.validate().unwrap();
+        settings.mcp.enabled = true;
+        assert!(settings.validate().unwrap_err().to_string().contains("resource_url"));
+        settings.mcp.resource_url = "https://api.example.com/mcp".into();
+        settings.validate().unwrap();
+    }
+
+    #[test]
+    fn mcp_allowed_hosts_default_to_the_resource_host() {
+        let mut mcp = McpSettings { resource_url: "https://api.example.com/mcp".into(), ..Default::default() };
+        assert_eq!(mcp.effective_allowed_hosts(), vec!["api.example.com".to_string()]);
+        mcp.resource_url = "http://localhost:8090/mcp".into();
+        assert_eq!(mcp.effective_allowed_hosts(), vec!["localhost".to_string()]);
+        mcp.allowed_hosts = vec!["a.example".into(), "b.example:8443".into()];
+        assert_eq!(mcp.effective_allowed_hosts(), vec!["a.example".to_string(), "b.example:8443".to_string()]);
+    }
 
     #[test]
     fn validate_rejects_empty_txt_secret() {

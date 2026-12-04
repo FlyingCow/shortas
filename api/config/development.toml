@@ -65,3 +65,7 @@ provider = "smtp"
 smtp_host = "shortas-mailhog"
 smtp_port = 1025
 dashboard_base_url = "http://localhost:3000"
+
+[mcp]
+enabled = true
+resource_url = "http://localhost:8090/mcp"

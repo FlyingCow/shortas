@@ -22,7 +22,7 @@ volumes:
 
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:23.0.6
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
     restart: unless-stopped
     # Not --optimized: that skips Keycloak's build step and trusts a
@@ -43,13 +43,17 @@ services:
       KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Hostname v2: a bare hostname; scheme and port come from the proxy's
+      # X-Forwarded-* headers (Caddy terminates TLS in front of Keycloak).
       KC_HOSTNAME: ${KEYCLOAK_HOSTNAME}
-      KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
-      KC_PROXY: edge
+      KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      # No Shortas client uses the device grant; disabling it server-wide keeps
+      # dynamically registered (MCP) clients from enabling it for themselves.
+      KC_FEATURES_DISABLED: device-flow
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -75,6 +79,8 @@ services:
     container_name: shortas-keycloak-realm-setup
     depends_on:
       - keycloak
+    volumes:
+      - ../../infra/custom/keycloak/mcp-setup.sh:/mcp-setup.sh:ro
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
@@ -116,6 +122,9 @@ services:
           curl -sf -o /dev/null -X DELETE "$$KEYCLOAK_URL/admin/realms/$$KEYCLOAK_REALM/users/$$USER_UUID" -H "Authorization: Bearer $$TOKEN" \
             && echo "seeded testuser deleted"
         fi
+
+        # Sign-in for MCP clients (Claude, Cursor, ...): see mcp-setup.sh.
+        TOKEN="$$TOKEN" sh /mcp-setup.sh
     networks:
       - shortas-net
 

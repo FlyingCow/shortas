@@ -3,7 +3,7 @@
   forgot-password, update-password, error, info, ...). Pages we don't
   override (anything besides login.ftl) come from Keycloak's base theme
   and only use the "header"/"form"/"info" nested sections — see
-  https://github.com/keycloak/keycloak/tree/23.0.6/.../theme/base/login
+  https://github.com/keycloak/keycloak/tree/26.8.2/.../theme/base/login
   for the originals this wraps. Deliberately NOT replicating base's
   locale dropdown / "try another way" / social-provider slots since this
   realm doesn't use those flows; add them here if that changes.

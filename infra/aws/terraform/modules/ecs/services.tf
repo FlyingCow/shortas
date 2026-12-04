@@ -373,7 +373,9 @@ resource "aws_ecs_task_definition" "keycloak" {
 
       environment = [
         { name = "KC_DB", value = "postgres" },
-        { name = "KC_PROXY", value = "edge" },
+        # Hostname v2 (Keycloak 25+): no fixed hostname; the frontend URL is
+        # taken from the ALB's X-Forwarded-* headers.
+        { name = "KC_PROXY_HEADERS", value = "xforwarded" },
         { name = "KC_HOSTNAME_STRICT", value = "false" },
         { name = "KC_HTTP_ENABLED", value = "true" }
       ]
@@ -392,11 +394,11 @@ resource "aws_ecs_task_definition" "keycloak" {
           valueFrom = "${var.rds_secret_arn}:password::"
         },
         {
-          name      = "KEYCLOAK_ADMIN"
+          name      = "KC_BOOTSTRAP_ADMIN_USERNAME"
           valueFrom = "${var.keycloak_secret_arn}:admin_username::"
         },
         {
-          name      = "KEYCLOAK_ADMIN_PASSWORD"
+          name      = "KC_BOOTSTRAP_ADMIN_PASSWORD"
           valueFrom = "${var.keycloak_secret_arn}:admin_password::"
         }
       ]

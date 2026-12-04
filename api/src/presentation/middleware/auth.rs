@@ -70,7 +70,8 @@ impl JwksCache {
     }
 }
 
-/// JWT authentication handler.
+/// JWT authentication handler. Clones share the JWKS cache.
+#[derive(Clone)]
 pub struct JwtAuth {
     settings: JwtSettings,
     http_client: Client,
@@ -87,6 +88,19 @@ impl JwtAuth {
             jwks_cache: Arc::new(RwLock::new(None)),
             user_seen_cache: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    /// A handler that trusts the given key set instead of fetching
+    /// `jwks_url`, so tests can sign their own tokens.
+    #[cfg(test)]
+    pub fn with_static_jwks(settings: JwtSettings, jwks: JwkSet) -> Self {
+        let auth = Self::new(settings);
+        *auth.jwks_cache.try_write().expect("new cache is unlocked") = Some(JwksCache {
+            jwks,
+            fetched_at: Instant::now(),
+            ttl: Duration::from_secs(24 * 3600),
+        });
+        auth
     }
 
     /// Opportunistically upsert the authenticated user into the local user

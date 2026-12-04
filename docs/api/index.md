@@ -197,6 +197,8 @@ curl "$API/api/v1/workspaces/$WORKSPACE/conversions/routes/$ROUTE/summary" \
 
 Receiving events from sites and servers is described in [Conversion tracking](conversion-tracking).
 
+AI assistants such as Claude and Cursor can use Shortas through its remote MCP server at `/mcp`; see [Use Shortas from AI assistants](mcp).
+
 ## Internal APIs
 
 Click Router API (routes and certificates in MongoDB) and Click Aggregator API (ClickHouse queries) are internal. They have no authentication and are reached only through the Management API. Each serves its own Swagger UI at `/swagger-ui` on the private network.

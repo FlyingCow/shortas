@@ -80,6 +80,9 @@ services:
       - APP__JWT__AUDIENCE=shortas-api
       # JWKS URL uses internal docker network name to fetch keys
       - APP__JWT__JWKS_URL=http://keycloak:8080/realms/shortas-dev/protocol/openid-connect/certs
+      # Remote MCP server, reached from the host at localhost:8090
+      - APP__MCP__ENABLED=true
+      - APP__MCP__RESOURCE_URL=http://localhost:8090/mcp
       # Click Router API
       - APP__DOMAIN_VERIFIER__TXT_SECRET=dev-only-domain-txt-secret
       - APP__CLICK_ROUTER__BASE_URL=http://shortas-click-router-api:5810

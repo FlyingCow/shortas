@@ -10,7 +10,7 @@ use crate::application::services::{
     PlanEnforcementService, RouteService,
 };
 use crate::domain::traits::{
-    CertificateRepository, ConversionRepository, DomainRepository, InvitationRepository, NotificationRepository,
+    CertificateRepository, ClickCounter, ConversionRepository, DomainRepository, InvitationRepository, NotificationRepository,
     OutboxRepository, PlanRepository, RouteRepository, UserRepository, WorkspaceRepository,
 };
 use crate::infrastructure::{
@@ -60,35 +60,74 @@ pub struct AppState {
     pub settings: Settings,
 }
 
+/// The repositories `AppState` is built from.
+pub struct Repositories {
+    pub route: Arc<dyn RouteRepository>,
+    pub domain: Arc<dyn DomainRepository>,
+    pub workspace: Arc<dyn WorkspaceRepository>,
+    pub certificate: Arc<dyn CertificateRepository>,
+    pub outbox: Arc<dyn OutboxRepository>,
+    pub user: Arc<dyn UserRepository>,
+    pub invitation: Arc<dyn InvitationRepository>,
+    pub notification: Arc<dyn NotificationRepository>,
+    pub plan: Arc<dyn PlanRepository>,
+    pub conversion: Arc<dyn ConversionRepository>,
+}
+
+impl Repositories {
+    /// The PostgreSQL repositories.
+    pub fn postgres(pool: &PgPool) -> Self {
+        Self {
+            route: Arc::new(PgRouteRepository::new(pool.clone())),
+            domain: Arc::new(PgDomainRepository::new(pool.clone())),
+            workspace: Arc::new(PgWorkspaceRepository::new(pool.clone())),
+            certificate: Arc::new(PgCertificateRepository::new(pool.clone())),
+            outbox: Arc::new(PgOutboxRepository::new(pool.clone())),
+            user: Arc::new(PgUserRepository::new(pool.clone())),
+            invitation: Arc::new(PgInvitationRepository::new(pool.clone())),
+            notification: Arc::new(PgNotificationRepository::new(pool.clone())),
+            plan: Arc::new(PgPlanRepository::new(pool.clone())),
+            conversion: Arc::new(PgConversionRepository::new(pool.clone())),
+        }
+    }
+}
+
 impl AppState {
     /// Create a new application state with all dependencies.
     pub async fn new(settings: Settings, pool: PgPool) -> anyhow::Result<Self> {
-        // Create repositories
-        let route_repo: Arc<dyn RouteRepository> = Arc::new(PgRouteRepository::new(pool.clone()));
-        let domain_repo: Arc<dyn DomainRepository> = Arc::new(PgDomainRepository::new(pool.clone()));
-        let workspace_repo: Arc<dyn WorkspaceRepository> =
-            Arc::new(PgWorkspaceRepository::new(pool.clone()));
-        let certificate_repo: Arc<dyn CertificateRepository> =
-            Arc::new(PgCertificateRepository::new(pool.clone()));
-        let outbox_repo: Arc<dyn OutboxRepository> = Arc::new(PgOutboxRepository::new(pool.clone()));
-        let user_repo: Arc<dyn UserRepository> = Arc::new(PgUserRepository::new(pool.clone()));
-        let invitation_repo: Arc<dyn InvitationRepository> =
-            Arc::new(PgInvitationRepository::new(pool.clone()));
-        let notification_repo: Arc<dyn NotificationRepository> =
-            Arc::new(PgNotificationRepository::new(pool.clone()));
-
-        let plan_repo: Arc<dyn PlanRepository> = Arc::new(PgPlanRepository::new(pool.clone()));
-
         let email_sender = build_email_sender(&settings.email).await?;
+        Self::assemble(settings, Repositories::postgres(&pool), email_sender, None).await
+    }
+
+    /// Wires the services over the given repositories. `clicks` replaces the
+    /// click-aggregator as the source of click counts for plan limits.
+    pub async fn assemble(
+        settings: Settings,
+        repos: Repositories,
+        email_sender: Arc<dyn EmailSender>,
+        clicks: Option<Arc<dyn ClickCounter>>,
+    ) -> anyhow::Result<Self> {
+        let Repositories {
+            route: route_repo,
+            domain: domain_repo,
+            workspace: workspace_repo,
+            certificate: certificate_repo,
+            outbox: outbox_repo,
+            user: user_repo,
+            invitation: invitation_repo,
+            notification: notification_repo,
+            plan: plan_repo,
+            conversion: conversion_repo,
+        } = repos;
 
         // Create HTTP clients
         let click_router = Arc::new(ClickRouterClient::new(&settings.click_router)?);
         let route_verifier = Arc::new(RouteVerifierClient::new(&settings.route_verifier)?);
         let domain_verifier = Arc::new(DomainVerifierClient::new(&settings.domain_verifier)?);
         let click_aggregator = Arc::new(ClickAggregatorClient::new(&settings.click_aggregator)?);
-        let entitlement_service = Arc::new(
-            EntitlementService::new(plan_repo.clone(), workspace_repo.clone()).with_clicks(click_aggregator.clone()),
-        );
+        let clicks: Arc<dyn ClickCounter> = clicks.unwrap_or_else(|| click_aggregator.clone());
+        let entitlement_service =
+            Arc::new(EntitlementService::new(plan_repo.clone(), workspace_repo.clone()).with_clicks(clicks));
 
         // Create infrastructure services
         let search_service = Arc::new(ElasticsearchService::new(&settings.elasticsearch)?);
@@ -104,8 +143,6 @@ impl AppState {
             entitlement_service.clone(),
         ));
 
-        let conversion_repo: Arc<dyn ConversionRepository> =
-            Arc::new(PgConversionRepository::new(pool.clone()));
         let coverage_signal = CoverageSignal::default();
         let conversion_service = Arc::new(ConversionService::new(
             conversion_repo.clone(),
