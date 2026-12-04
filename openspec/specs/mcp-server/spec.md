@@ -117,7 +117,7 @@ The server SHALL provide `list_workspaces`, returning the workspaces the user be
 - **THEN** it receives domain IDs it can pass to `create_link` for that workspace
 
 ### Requirement: Search and read links
-The server SHALL provide `search_links`, which finds links in a workspace by text over short link and destination, optionally filtered by status (active or blocked), returning at most 100 results per page with paging; and `get_link`, which returns one link's full details including its short URL, destination, tags, status and whether it is suspended by plan.
+The server SHALL provide `search_links`, which finds links in a workspace by text over short link and destination, optionally filtered by status (active or blocked), returning at most 100 results per page with paging; and `get_link`, which returns one link's full details including its short URL, destination, tags, conditional rules, status and whether it is suspended by plan.
 
 #### Scenario: Search by destination
 - **WHEN** `search_links` is called with a query matching a destination URL
@@ -128,14 +128,33 @@ The server SHALL provide `search_links`, which finds links in a workspace by tex
 - **THEN** at most 100 results are returned along with a way to fetch the next page
 
 ### Requirement: Create a link
-The server SHALL provide `create_link`, which creates one link from a destination URL on a domain, with an optional custom short path and tags. When no short path is given, one SHALL be generated. The result SHALL include the new link's ID and full short URL.
+The server SHALL provide `create_link`, which creates one link from a destination URL on a domain, with an optional custom short path, tags and conditional rules. When no short path is given, one SHALL be generated. The result SHALL include the new link's ID and full short URL.
 
 #### Scenario: Shorten a URL
 - **WHEN** `create_link` is called with a destination and a domain ID
 - **THEN** a link is created, and its short URL is returned and redirects to the destination
 
+#### Scenario: Create a link with rules
+- **WHEN** `create_link` is called with a rule sending iOS visitors to an App Store URL
+- **THEN** iOS visitors are redirected to the App Store URL and other visitors to the link's destination
+
+#### Scenario: Invalid rule
+- **WHEN** `create_link` is called with a rule that has no criterion or an invalid destination
+- **THEN** no link is created and the error names the rule by its position
+
+### Requirement: Conditional rules
+A link's conditional rules SHALL each have a destination and at least one criterion: countries (two-letter codes), languages (two-letter codes), operating systems, browsers, devices, days of the week, days of the month, dates, or a percentage of the clicks that reach the rule. A rule SHALL match a click when all of its criteria match. Rules SHALL be checked in order and the first matching rule SHALL decide the destination; clicks matching no rule SHALL go to the link's destination. A link SHALL have at most 20 rules, and each rule destination SHALL be validated like the link's destination. Rules set in the dashboard that the tools cannot express SHALL be returned as stored, marked as such.
+
+#### Scenario: First match wins
+- **WHEN** a link has a rule for Android visitors in the US followed by a rule for all Android visitors, and an Android visitor from Germany clicks it
+- **THEN** the visitor is redirected to the second rule's destination
+
+#### Scenario: Too many rules
+- **WHEN** `create_link` or `update_link` is called with more than 20 rules
+- **THEN** the tool fails without changing anything and states the 20-rule maximum
+
 ### Requirement: Bulk create links
-The server SHALL provide `bulk_create_links`, which creates up to 100 links in one call with the same inputs as `create_link`. The batch SHALL succeed or fail as a whole: if any link is invalid, conflicts or would exceed the plan's `routes` limit, no link SHALL be created and the error SHALL identify the failing entries.
+The server SHALL provide `bulk_create_links`, which creates up to 100 links in one call with the same inputs as `create_link` except conditional rules. The batch SHALL succeed or fail as a whole: if any link is invalid, conflicts or would exceed the plan's `routes` limit, no link SHALL be created and the error SHALL identify the failing entries.
 
 #### Scenario: Batch created
 - **WHEN** `bulk_create_links` is called with 20 valid links
@@ -150,11 +169,27 @@ The server SHALL provide `bulk_create_links`, which creates up to 100 links in o
 - **THEN** no link in the batch is created and the error identifies that entry
 
 ### Requirement: Update a link
-The server SHALL provide `update_link`, which changes a link's destination or tags. Fields not given SHALL be left unchanged. It SHALL NOT change a link's status, delete a link or move it to another domain.
+The server SHALL provide `update_link`, which changes a link's destination, or replaces its tags or its conditional rules; an empty list of rules SHALL remove them. Fields not given SHALL be left unchanged. It SHALL NOT change a link's status, delete a link or move it to another domain. It SHALL refuse to change the rules of a link whose routing is not plain or conditional (for example mirroring or a challenge), leaving that routing as it is.
 
 #### Scenario: Change destination
 - **WHEN** `update_link` is called with a link ID and a new destination
 - **THEN** the link redirects to the new destination and its other fields are unchanged
+
+#### Scenario: Replace rules
+- **WHEN** `update_link` is called with a list of rules for a link that already has rules
+- **THEN** the link's rules are exactly the given list, and its destination and tags are unchanged
+
+#### Scenario: Remove rules
+- **WHEN** `update_link` is called with an empty list of rules
+- **THEN** every click goes to the link's destination
+
+#### Scenario: Rules kept when not given
+- **WHEN** `update_link` is called with only a new destination for a link that has rules
+- **THEN** its rules are unchanged
+
+#### Scenario: Other routing left alone
+- **WHEN** `update_link` is called with rules for a link that uses mirroring routing
+- **THEN** the tool fails with a validation error and the link's routing is unchanged
 
 #### Scenario: Blocked link stays blocked
 - **WHEN** `update_link` is called for a link blocked by the safety check

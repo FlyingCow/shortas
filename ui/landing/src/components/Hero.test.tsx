@@ -9,9 +9,11 @@ describe('Hero', () => {
   });
 
   it('renders primary and secondary call-to-action links', () => {
+    window.__APP_ENV__ = { REACT_APP_DASHBOARD_URL: 'https://app.example.com' };
     render(<Hero />);
     const getStarted = screen.getByRole('link', { name: /get started/i });
-    expect(getStarted).toHaveAttribute('href', 'https://shortas.work/getting-started/');
+    expect(getStarted).toHaveAttribute('href', 'https://app.example.com');
+    delete window.__APP_ENV__;
 
     const github = screen.getByRole('link', { name: /view on github/i });
     expect(github).toHaveAttribute('href', 'https://github.com/FlyingCow/shortas');

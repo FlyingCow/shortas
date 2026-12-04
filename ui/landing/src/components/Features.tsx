@@ -24,7 +24,7 @@ const Features: React.FC = () => {
     {
       icon: <GlobeIcon />,
       title: 'Conditional Routing',
-      description: 'Send visitors to different destinations based on country, device, browser, or OS - all from one short link.'
+      description: 'Send visitors to different destinations based on country, language, device, browser, OS, day, or a percentage split - all from one short link.'
     },
     {
       icon: <LinkIcon />,
@@ -39,7 +39,7 @@ const Features: React.FC = () => {
     {
       icon: <CodeIcon />,
       title: 'Open Source',
-      description: 'MIT-licensed with a documented REST API. Self-host it, read the code, or contribute a feature back.'
+      description: 'MIT-licensed with a documented REST API and an MCP server for AI assistants. Self-host it, read the code, or contribute a feature back.'
     }
   ];
 

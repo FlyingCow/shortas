@@ -17,6 +17,7 @@ import Workspaces from './components/Workspaces';
 import Settings from './components/SettingsUnified';
 import Clickstream from './components/ClickstreamUnified';
 import Conversions from './components/conversions/Conversions';
+import AiAssistants from './components/AiAssistants';
 import Layout from './components/LayoutUnified';
 import LoadingSpinner from './components/LoadingSpinner';
 import LoggedOut from './components/LoggedOut';
@@ -185,6 +186,7 @@ function AppContent() {
                   <Route path="/workspaces" element={<Workspaces />} />
                   <Route path="/clickstream" element={<Clickstream />} />
                   <Route path="/conversions/*" element={<Conversions />} />
+                  <Route path="/ai" element={<AiAssistants />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>

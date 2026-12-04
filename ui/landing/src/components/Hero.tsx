@@ -20,8 +20,8 @@ const Hero: React.FC = () => {
             </h1>
             <p className="hero-subtitle">
               Shortas is an open-source, self-hostable link shortener with conditional
-              routing, real-time click analytics, QR codes, and automatic TLS for your
-              own custom domains.
+              routing, real-time click analytics, QR codes, automatic TLS for your
+              own custom domains, and an MCP server for AI assistants.
             </p>
             <div className="hero-actions">
               <a href={getDashboardUrl()} className="btn btn-primary btn-large">

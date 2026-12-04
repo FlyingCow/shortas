@@ -134,3 +134,28 @@ export const ServerIcon: React.FC<IconProps> = (props) =>
     </>,
     props
   );
+
+export const BotIcon: React.FC<IconProps> = (props) =>
+  base(
+    <>
+      <rect x="4" y="8" width="16" height="12" rx="2.5" />
+      <path d="M12 8V4.5" />
+      <circle cx="12" cy="3.5" r="1" />
+      <path d="M9 13.5v1.5" />
+      <path d="M15 13.5v1.5" />
+      <path d="M2 13v3" />
+      <path d="M22 13v3" />
+    </>,
+    props
+  );
+
+export const KeyIcon: React.FC<IconProps> = (props) =>
+  base(
+    <>
+      <circle cx="8" cy="15" r="4" />
+      <path d="m10.8 12.2 8.7-8.7" />
+      <path d="m16.5 6.5 2.5 2.5" />
+      <path d="m14.5 8.5 2 2" />
+    </>,
+    props
+  );
