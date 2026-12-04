@@ -159,3 +159,9 @@ export const KeyIcon: React.FC<IconProps> = (props) =>
     </>,
     props
   );
+
+export const CheckIcon: React.FC<IconProps> = (props) =>
+  base(<path d="m5 12 5 5 9-10" />, props);
+
+export const MinusIcon: React.FC<IconProps> = (props) =>
+  base(<path d="M6 12h12" />, props);

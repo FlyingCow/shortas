@@ -11,3 +11,12 @@ npm run build
 ```
 
 In the full compose stack it is served by nginx on port 3002.
+
+## Configuration
+
+The container writes these into `env.js` at startup; `npm start` reads them from the build-time environment instead.
+
+| Variable | Default | Used for |
+| --- | --- | --- |
+| `REACT_APP_DASHBOARD_URL` | `http://localhost:3000` | "Get started" and the Free and Pro pricing buttons |
+| `REACT_APP_SALES_EMAIL` | `sales@shortas.work` | "Contact sales" on the Dedicated pricing option |

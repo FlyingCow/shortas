@@ -10,6 +10,21 @@ describe('Header', () => {
     expect(screen.getByRole('link', { name: 'AI' })).toHaveAttribute('href', '#ai');
   });
 
+  it('links to the pricing section', () => {
+    render(<Header />);
+    expect(screen.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '#pricing');
+  });
+
+  it('closes the mobile menu when Pricing is clicked', () => {
+    render(<Header />);
+    const toggle = screen.getByRole('button', { name: /toggle menu/i });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Pricing' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('toggles the mobile menu open and closed', () => {
     render(<Header />);
     const toggle = screen.getByRole('button', { name: /toggle menu/i });
