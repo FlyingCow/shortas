@@ -19,6 +19,7 @@ const Header: React.FC = () => {
             <a href="#ai" className="nav-link" onClick={() => setIsMenuOpen(false)}>AI</a>
             <a href="#how-it-works" className="nav-link" onClick={() => setIsMenuOpen(false)}>How It Works</a>
             <a href="#open-source" className="nav-link" onClick={() => setIsMenuOpen(false)}>Open Source</a>
+            <a href="#pricing" className="nav-link" onClick={() => setIsMenuOpen(false)}>Pricing</a>
             <a href="https://shortas.work/" target="_blank" rel="noopener noreferrer" className="nav-link">Docs</a>
             <a
               href="https://github.com/FlyingCow/shortas"

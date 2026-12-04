@@ -6,6 +6,7 @@ import Features from './components/Features';
 import AiAssistants from './components/AiAssistants';
 import OpenSource from './components/OpenSource';
 import HowItWorks from './components/HowItWorks';
+import Pricing from './components/Pricing';
 import Stats from './components/Stats';
 import Footer from './components/Footer';
 
@@ -18,6 +19,7 @@ function App() {
       <AiAssistants />
       <OpenSource />
       <HowItWorks />
+      <Pricing />
       <Stats />
       <Footer />
     </div>
