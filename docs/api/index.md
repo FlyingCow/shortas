@@ -37,9 +37,9 @@ Health endpoints live outside `/api/v1`: `/health`, `/health/live`, `/health/rea
 
 ## Plans
 
-Each user has one plan. A plan sets a value for each **entitlement**: a flag (`conversions`) or a limit (`custom_domains`, `workspaces`, `workspace_members`; `null` means unlimited). An admin can give a user a **grant** that replaces the plan's value for one key, more or less generous. New users get the default plan. Prices are for display only; nothing is charged.
+Each user has one plan. A plan sets a value for each **entitlement**: a flag (`conversions`, `mcp`) or a limit (`custom_domains`, `workspaces`, `workspace_members`; `null` means unlimited). An admin can give a user a **grant** that replaces the plan's value for one key, more or less generous. New users get the default plan. Prices are for display only; nothing is charged.
 
-Entitlements follow the owner: inside a workspace, its Owner's plan applies, whoever is acting. A domain uses its owner's plan. Your personal workspace and shared domains never count toward a limit.
+Entitlements follow the owner: inside a workspace, its Owner's plan applies, whoever is acting. The exception is `mcp`, use of the [MCP server](mcp): it follows the plan of the user calling it, whichever workspace the call acts in. A domain uses its owner's plan. Your personal workspace and shared domains never count toward a limit.
 
 | Method | Path | Who | Does |
 |---|---|---|---|

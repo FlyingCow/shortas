@@ -42,6 +42,24 @@ infra/aws/scripts/build-push-images.sh dev
 infra/aws/scripts/deploy-services.sh dev
 ```
 
+## Remote MCP server
+
+The Management API can serve a remote [MCP](https://modelcontextprotocol.io) server at `https://<api-host>/mcp`, so customers can use Shortas from Claude, Cursor, VS Code and other assistants. Customer setup is in [Use Shortas from AI assistants](/api/mcp). It is off by default.
+
+| Setting | Environment variable | Meaning |
+|---|---|---|
+| `mcp.enabled` | `APP__MCP__ENABLED` | Serve `/mcp` and its OAuth metadata. Default `false`; on Hetzner, set `MCP_ENABLED=true` in the env file |
+| `mcp.resource_url` | `APP__MCP__RESOURCE_URL` | The public URL of `/mcp`, as clients reach it. Required when enabled; the API refuses to start without it |
+| `mcp.allowed_hosts` | (config file only) | `Host` values accepted on `/mcp`, such as `["api.example.com"]`. Defaults to the host of `resource_url` |
+
+Clients sign customers in through Keycloak, using the same access tokens as the dashboard (audience `shortas-api`), and register themselves there. `infra/custom/keycloak/mcp-setup.sh` sets the realm up for that: it allows anonymous registration only of public clients with PKCE, consent and safe redirect URIs, and adds the `shortas-mcp` scope that puts `shortas-api` in their tokens and the consent text on screen. The realm setup container runs it on every start, locally and on both Hetzner targets. The [Hetzner][h] and [Hetzner budget][hb] runbooks have the steps to turn it on and check it.
+
+Using the tools needs the `mcp` entitlement on the customer's own plan: on for Pro, off for Free. Admins can change it per plan or grant it to one user (see [Plans](/api/#plans)).
+
+The reverse proxy must pass `/mcp` and `/.well-known/oauth-protected-resource` on the API host to the API; the Caddy configs already proxy the whole host. Tool calls are logged with the span `mcp_tool` (tool, user, workspace, outcome, duration) and share the API's per-user rate limit.
+
+On AWS, sign-in uses Cognito, which these clients cannot register with yet; leave MCP off there.
+
 ## Before going live
 
 These apply to every target:
