@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::domain::entities::{Certificate, Result};
 
 /// Certificate repository trait for database operations.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
 #[async_trait]
 pub trait CertificateRepository: Send + Sync {
     /// Get certificate by ID.

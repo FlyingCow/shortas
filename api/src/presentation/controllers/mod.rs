@@ -33,7 +33,7 @@ use salvo::http::StatusCode;
 use salvo::prelude::*;
 
 use super::middleware::{JwtAuth, RateLimiter, SecurityHeaders};
-use crate::settings::JwtSettings;
+use crate::settings::{JwtSettings, McpSettings};
 
 /// CORS preflight handler for OPTIONS requests.
 #[handler]
@@ -51,8 +51,8 @@ fn with_options(router: Router) -> Router {
 }
 
 /// Build all API routes.
-pub fn api_routes(jwt_settings: JwtSettings) -> Router {
-    let jwt_auth = JwtAuth::new(jwt_settings);
+pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings) -> Router {
+    let jwt_auth = JwtAuth::new(jwt_settings.clone());
     let rate_limiter = RateLimiter::new();
 
     // Public routes (no auth required)
@@ -67,8 +67,8 @@ pub fn api_routes(jwt_settings: JwtSettings) -> Router {
 
     // Protected routes (auth required) - mounted at /api/v1
     let protected_routes = Router::with_path("api/v1")
-        .hoop(jwt_auth)
-        .hoop(rate_limiter)
+        .hoop(jwt_auth.clone())
+        .hoop(rate_limiter.clone())
         .push(routes::routes_controller())
         .push(domains::domains_controller())
         .push(workspaces::workspaces_controller())
@@ -83,8 +83,17 @@ pub fn api_routes(jwt_settings: JwtSettings) -> Router {
         .push(clickstream::clickstream_controller())
         .push(user::user_controller());
 
+    // Remote MCP server: same JWT auth and the same rate-limit buckets as /api/v1.
+    let mcp_routes = super::mcp::mcp_routes(super::mcp::McpMount {
+        settings: mcp_settings,
+        issuer: jwt_settings.issuer.clone(),
+        jwt_auth: jwt_auth.clone(),
+        rate_limiter: rate_limiter.clone(),
+    });
+
     Router::new()
         .hoop(SecurityHeaders)
         .push(public_routes)
+        .push(mcp_routes)
         .push(protected_routes)
 }

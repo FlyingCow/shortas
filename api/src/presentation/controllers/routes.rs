@@ -9,6 +9,7 @@ use crate::application::dto::{
     BulkDeleteDto, BulkRoutesDto, CreateRouteDto, LinkSuggestionDto, PaginatedRoutesDto,
     PresignedUrlDto, QrSettingsDto, RouteDto, UpdateRouteDto,
 };
+use crate::application::services::route_owner_filter;
 use crate::domain::entities::ApiError;
 use crate::domain::traits::RouteFilters;
 use crate::presentation::middleware::{
@@ -734,28 +735,14 @@ pub async fn search_routes(req: &mut Request, depot: &mut Depot, res: &mut Respo
     // Same rule as list_routes: a workspace-scoped search shows routes from
     // any member of that workspace (e.g. the owner's), not just the caller's
     // own - but only once we've confirmed the caller actually belongs to it.
-    let owner_filter: Option<&str> = match &workspace_id {
-        Some(wid) => {
-            let workspace_uuid = match Uuid::parse_str(wid) {
-                Ok(id) => id,
-                Err(_) => {
-                    render_error(res, ApiError::validation("Invalid workspace ID"));
-                    return;
-                }
-            };
-            let has_access = app_state
-                .workspace_repo
-                .user_has_access(workspace_uuid, &user_id)
-                .await
-                .unwrap_or(false);
-            if !has_access {
-                render_error(res, ApiError::forbidden());
+    let owner_filter: Option<&str> =
+        match route_owner_filter(app_state.workspace_repo.as_ref(), workspace_id.as_deref(), &user_id).await {
+            Ok(filter) => filter,
+            Err(e) => {
+                render_error(res, e);
                 return;
             }
-            None
-        }
-        None => Some(user_id.as_str()),
-    };
+        };
 
     match app_state
         .search_service

@@ -345,7 +345,7 @@ services:
   # --- Auth ---
 
   keycloak:
-    image: quay.io/keycloak/keycloak:23.0.6
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
     restart: unless-stopped
     # Not --optimized: that skips Keycloak's build step and trusts a
@@ -365,13 +365,17 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Hostname v2: a bare hostname; scheme and port come from the proxy's
+      # X-Forwarded-* headers (Caddy terminates TLS in front of Keycloak).
       KC_HOSTNAME: ${KEYCLOAK_HOSTNAME}
-      KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
-      KC_PROXY: edge
+      KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      # No Shortas client uses the device grant; disabling it server-wide keeps
+      # dynamically registered (MCP) clients from enabling it for themselves.
+      KC_FEATURES_DISABLED: device-flow
     volumes:
       - ../custom/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
       - ../custom/keycloak/keycloak-theme:/opt/keycloak/themes/shortas/login:ro
@@ -395,6 +399,8 @@ services:
     container_name: shortas-keycloak-realm-setup
     depends_on:
       - keycloak
+    volumes:
+      - ../custom/keycloak/mcp-setup.sh:/mcp-setup.sh:ro
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
@@ -436,6 +442,9 @@ services:
           curl -sf -o /dev/null -X DELETE "$$KEYCLOAK_URL/admin/realms/$$KEYCLOAK_REALM/users/$$USER_UUID" -H "Authorization: Bearer $$TOKEN" \
             && echo "seeded testuser deleted"
         fi
+
+        # Sign-in for MCP clients (Claude, Cursor, ...): see mcp-setup.sh.
+        TOKEN="$$TOKEN" sh /mcp-setup.sh
     networks:
       - shortas-net
 
@@ -560,6 +569,10 @@ services:
       APP__JWT__ISSUER: https://${KEYCLOAK_HOSTNAME}/realms/${KEYCLOAK_REALM}
       APP__JWT__AUDIENCE: shortas-api
       APP__JWT__JWKS_URL: http://keycloak:8080/realms/${KEYCLOAK_REALM}/protocol/openid-connect/certs
+      # Remote MCP server at https://${API_HOSTNAME}/mcp (Caddy already routes the
+      # whole API host here). Sign-in for MCP clients: infra/custom/keycloak/mcp-setup.sh.
+      APP__MCP__ENABLED: ${MCP_ENABLED:-false}
+      APP__MCP__RESOURCE_URL: https://${API_HOSTNAME}/mcp
       APP__CLICK_ROUTER__BASE_URL: http://shortas-click-router-api:5810
       APP__CLICK_AGGREGATOR__BASE_URL: http://shortas-click-aggregator-api:5820
       # Without this it falls back to default.toml's localhost:5830, so

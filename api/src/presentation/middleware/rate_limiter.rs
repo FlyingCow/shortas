@@ -77,7 +77,9 @@ impl TokenBucket {
     }
 }
 
-/// Rate limiter middleware using token bucket algorithm.
+/// Rate limiter middleware using token bucket algorithm. Clones share buckets,
+/// so every route a clone guards draws on the same per-user budget.
+#[derive(Clone)]
 pub struct RateLimiter {
     config: RateLimitConfig,
     buckets: Arc<RwLock<HashMap<String, TokenBucket>>>,

@@ -100,7 +100,24 @@ Each reader continues from the position its consumer committed before, and topic
 - Cert Bot uses the Let's Encrypt **staging** directory. Once issuance works, set `CERTBOT__ACME__DIRECTORY_URL` on the `cert-bot` container (or change `workers/cert-bot/config/production.toml` and rebuild).
 - Configure real SMTP or SES credentials (`EMAIL_*`, `SMTP_*` in `.env.app`).
 
-`keycloak-realm-setup` runs on the platform node at every start. It points the dashboard's redirect URIs at `DASHBOARD_HOSTNAME` and deletes the dev `testuser`. Check its logs if login fails.
+`keycloak-realm-setup` runs on the platform node at every start. It points the dashboard's redirect URIs at `DASHBOARD_HOSTNAME`, deletes the dev `testuser` and sets up sign-in for MCP clients (see below). Check its logs if login fails.
+
+## Remote MCP server
+
+Customers can connect Claude.ai, Claude Desktop, Cursor and other MCP clients to `https://$API_HOSTNAME/mcp` and sign in with their Shortas account. It is off until you turn it on.
+
+1. Set `MCP_ENABLED=true` in `.env.app` on every app node and restart the API: `docker compose -f docker-compose.app.yml up -d api`.
+2. Check discovery: `curl https://$API_HOSTNAME/.well-known/oauth-protected-resource` returns JSON whose `authorization_servers` is `https://$KEYCLOAK_HOSTNAME/realms/$KEYCLOAK_REALM`, and `curl -i -X POST https://$API_HOSTNAME/mcp` returns `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header.
+
+Caddy already sends every path on the API host to the API, so no proxy change is needed.
+
+MCP clients register themselves with Keycloak. `keycloak-realm-setup` runs `infra/custom/keycloak/mcp-setup.sh` on every start, which sets the realm up for that:
+
+- it removes the anonymous "Trusted Hosts" registration policy, which refuses every registration from outside the server;
+- client policies `mcp-dcr` and `mcp-dcr-public-only` let only public clients register, with PKCE, consent, and https, loopback or app-scheme redirect URIs;
+- the realm default client scope `shortas-mcp` adds `aud=shortas-api` to their tokens and the consent text "Read and change your Shortas links and see their analytics".
+
+The script owns the realm's client policies and profiles, and replaces them on each run. Check `docker compose -f docker-compose.platform.yml logs keycloak-realm-setup` for lines starting with `mcp:`. Registered clients show up under **Clients** in the Keycloak admin console with generated IDs. Delete one there to cut a client off; customers can revoke their own grants in the account console under **Applications**.
 
 ## Backups
 

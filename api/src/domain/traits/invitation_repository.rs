@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::domain::entities::{Result, WorkspaceInvitation};
 
 /// Repository for workspace invitations.
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
 #[async_trait]
 pub trait InvitationRepository: Send + Sync {
     /// Create a new invitation.

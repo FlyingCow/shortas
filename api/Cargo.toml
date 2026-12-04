@@ -63,6 +63,9 @@ lettre.workspace = true
 # Messaging
 lapin.workspace = true
 
+# MCP server
+rmcp.workspace = true
+
 # Utilities
 uuid.workspace = true
 rand.workspace = true

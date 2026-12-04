@@ -210,7 +210,7 @@ variable "enable_keycloak" {
 variable "keycloak_image" {
   description = "Keycloak Docker image"
   type        = string
-  default     = "quay.io/keycloak/keycloak:22.0"
+  default     = "quay.io/keycloak/keycloak:26.8.2"
 }
 
 variable "keycloak_cpu" {

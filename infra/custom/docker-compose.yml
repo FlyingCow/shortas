@@ -29,7 +29,7 @@ services:
     restart: unless-stopped
 
   keycloak:
-    image: quay.io/keycloak/keycloak:23.0.6
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
     command: ["start-dev", "--import-realm"]
     environment:
@@ -37,10 +37,17 @@ services:
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: keycloak
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
-      KC_HOSTNAME: localhost
-      KC_HOSTNAME_PORT: 8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Hostname v2: a full URL fixes the frontend URL (and so the token
+      # issuer, which the API's [jwt].issuer must match). Backchannel calls
+      # from other containers (http://keycloak:8080, e.g. the API's JWKS
+      # fetch) keep using the request's own host.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # No Shortas client uses the device grant; disabling it server-wide keeps
+      # dynamically registered (MCP) clients from enabling it for themselves.
+      KC_FEATURES_DISABLED: device-flow
     ports:
       - "8080:8080"
     volumes:
@@ -54,6 +61,7 @@ services:
       - shortas-net
     restart: unless-stopped
 
+  # Also runs keycloak/mcp-setup.sh, which opens MCP client registration.
   # Realm-export.json ships with NO smtpServer configured, so without this,
   # "forgot password" / "change password" emails are silently never sent.
   # Points at the Mailhog instance api/docker-compose.yml
@@ -64,6 +72,8 @@ services:
     container_name: shortas-keycloak-smtp-setup
     depends_on:
       - keycloak
+    volumes:
+      - ./keycloak/mcp-setup.sh:/mcp-setup.sh:ro
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: shortas-dev
@@ -73,7 +83,7 @@ services:
       - /bin/sh
       - -c
       - |
-        apk add --no-cache curl
+        apk add --no-cache curl jq
         for i in $$(seq 1 30); do
           curl -sf "$$KEYCLOAK_URL/realms/master" >/dev/null 2>&1 && break
           echo "Waiting for Keycloak..."; sleep 3
@@ -84,6 +94,8 @@ services:
           -H "Authorization: Bearer $$TOKEN" -H "Content-Type: application/json" \
           -d '{"smtpServer":{"host":"shortas-mailhog","port":"1025","from":"no-reply@shortas.space","fromDisplayName":"Shortas","auth":"false","starttls":"false","ssl":"false"}}'
         echo "Keycloak SMTP configured (Mailhog)"
+        # Sign-in for MCP clients (Claude, Cursor, ...): see mcp-setup.sh.
+        TOKEN="$$TOKEN" sh /mcp-setup.sh
     networks:
       - shortas-net
 

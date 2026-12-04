@@ -75,6 +75,28 @@ The Management API refuses to start without `domain_verifier.txt_secret`, which 
 
 `make up` / `make down` / `make logs` start and stop only the redirect stack (`redirect/docker-compose.yml`).
 
+## Trying the MCP server locally
+
+The local stack serves the MCP server at `http://localhost:8090/mcp`, with sign-in through the local Keycloak. Claude.ai can't reach `localhost`, so connect with a client on your machine: Claude Code, Cursor, VS Code or the MCP Inspector.
+
+```bash
+claude mcp add --transport http shortas-local http://localhost:8090/mcp
+npx @modelcontextprotocol/inspector     # then connect to http://localhost:8090/mcp over Streamable HTTP
+```
+
+Sign in as `testuser` / `testpassword` and open the dashboard once first, so the personal workspace exists. New users are on the Free plan, which doesn't include MCP. Give the test user access with a grant:
+
+```bash
+docker exec shortas-api-postgres psql -U shortas_user -d shortas_dev_db -c "
+  INSERT INTO user_entitlement_grants (user_id, key, value, created_by)
+  SELECT id, 'mcp', 'true', 'dev' FROM users WHERE email = 'testuser@shortas.dev'
+  ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value"
+```
+
+Or move the user to the Pro plan through `admin/users/{user_id}/plan`, as a user with the `admin` realm role.
+
+The tools live in `api/src/presentation/mcp/`: `server.rs` declares them, `tools.rs` implements them on top of the application services, and `read_tool_tests.rs` / `write_tool_tests.rs` run them end to end against mocks with `cargo test -p api mcp`.
+
 ## Notification templates
 
 Each notification type is a directory under `workers/notification-templates/<id>/`:

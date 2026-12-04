@@ -7,7 +7,8 @@ export type EntitlementKey =
   | 'workspaces'
   | 'workspace_members'
   | 'routes'
-  | 'monthly_clicks';
+  | 'monthly_clicks'
+  | 'mcp';
 
 /** true/false for flags; a count, or null for unlimited, for limits. */
 export type EntitlementValue = boolean | number | null;
@@ -33,6 +34,7 @@ const LABELS: Record<EntitlementKey, string> = {
   workspace_members: 'Workspace members',
   routes: 'Routes',
   monthly_clicks: 'Clicks this month',
+  mcp: 'AI assistants (MCP)',
 };
 
 /** An owner's clicks this calendar month (UTC). `used` is null when unknown. */
