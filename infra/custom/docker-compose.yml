@@ -74,6 +74,7 @@ services:
       - keycloak
     volumes:
       - ./keycloak/mcp-setup.sh:/mcp-setup.sh:ro
+      - ./keycloak/profile-setup.sh:/profile-setup.sh:ro
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: shortas-dev
@@ -96,6 +97,8 @@ services:
         echo "Keycloak SMTP configured (Mailhog)"
         # Sign-in for MCP clients (Claude, Cursor, ...): see mcp-setup.sh.
         TOKEN="$$TOKEN" sh /mcp-setup.sh
+        # Registration asks for first and last name first: see profile-setup.sh.
+        TOKEN="$$TOKEN" sh /profile-setup.sh
     networks:
       - shortas-net
 

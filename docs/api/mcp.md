@@ -104,10 +104,10 @@ It opens the sign-in page in your browser the first time it runs.
 | `list_workspaces` | Your workspaces, your role in each, and which is your personal one |
 | `list_domains` | Verified domains you can use for new links in a workspace, including Shortas shared domains |
 | `search_links` | Find links by text in the short path or destination, optionally only active or blocked ones; up to 100 per page |
-| `get_link` | One link's short URL, destination, tags and status |
-| `create_link` | Create a link, with a custom path or a generated one, and optional tags |
+| `get_link` | One link's short URL, destination, tags, conditional rules and status |
+| `create_link` | Create a link, with a custom path or a generated one, optional tags and [conditional rules](#conditional-rules) |
 | `bulk_create_links` | Create up to 100 links at once; all are created or none |
-| `update_link` | Change a link's destination or tags |
+| `update_link` | Change a link's destination, tags or conditional rules |
 | `get_link_stats` | A link's clicks over a date range (default the last 30 days): daily series and top countries, devices and browsers |
 | `get_workspace_top_links` | A workspace's most-clicked links over a date range |
 | `get_conversion_summary` | Conversions and revenue for a workspace or one link; needs conversion tracking on the workspace owner's plan |
@@ -122,9 +122,29 @@ Some things to ask:
 - "Create short links for these 20 URLs and tag them q4-campaign."
 - "Which of my links got the most clicks this month?"
 - "Point /spring at https://example.com/summer-sale instead."
+- "Make /app send iPhone users to the App Store and Android users to Google Play."
+- "Send 20% of /pricing's visitors to https://example.com/pricing-b."
 - "How many more links can I create on my plan?"
 
 Assistants usually ask before running a tool that changes something, such as creating or updating links. Read what they are about to do before you approve it.
+
+## Conditional rules
+
+A link can send some of its clicks somewhere else than its destination. Each rule has its own destination and one or more criteria:
+
+| Criterion | Values |
+|---|---|
+| Countries | Two-letter country codes, such as `US`, `GB` or `DE` |
+| Languages | The visitor's preferred browser language, as a two-letter code such as `en` or `de` |
+| Operating systems | As Shortas detects them, such as `iOS`, `Android`, `Windows`, `Mac OS X` or `Linux` |
+| Browsers | Such as `Chrome`, `Chrome Mobile`, `Safari`, `Mobile Safari`, `Firefox` or `Edge` |
+| Devices | Device models such as `iPhone`, `iPad` or `Mac`; a link's stats list the ones its visitors use |
+| Days of the week, days of the month, dates | In UTC |
+| Percent | A share of the clicks that reach the rule, for A/B tests |
+
+A rule matches a click when all of its criteria match. Rules are checked in order, and the first rule that matches decides. Clicks that match no rule go to the link's destination. A link can have up to 20 rules.
+
+Changing rules replaces all of them, so the assistant reads the current rules first. Rules set up in the dashboard in ways these tools can't express, such as month or date ranges, are shown as stored; changing the rules through the assistant replaces them.
 
 ## Limits
 

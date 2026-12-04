@@ -697,13 +697,15 @@ impl RouteService {
         // Coverage can change while the route is being sent. Send it again
         // then, so the router never keeps the older value.
         for _ in 0..3 {
-            // Build route family for conditional routes
-            for r in served(&route, domain).build_family() {
-                self.click_router
-                    .upsert_route(domain_name, &r)
-                    .await
-                    .map_err(|e| ApiError::external_service(e.to_string()))?;
-            }
+            // Sent whole, rule destinations included: click-router-api
+            // builds a conditional route's family (one child route per rule)
+            // and replaces the old one. Sending a family built here instead
+            // lost every rule's destination, because it rebuilds the family
+            // from the main route, whose rules carry none.
+            self.click_router
+                .upsert_route(domain_name, &served(&route, domain))
+                .await
+                .map_err(|e| ApiError::external_service(e.to_string()))?;
 
             let sent = route.properties.track_conversions;
             match self.route_repo.mark_coverage_sent(route.id, sent).await? {

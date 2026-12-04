@@ -19,6 +19,21 @@ pub struct Condition {
     pub os: Option<OS>,
 
     #[serde(default)]
+    #[serde(alias="device", alias="DEVICE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<Device>,
+
+    #[serde(default)]
+    #[serde(alias="lang", alias="LANG")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<Lang>,
+
+    #[serde(default)]
+    #[serde(alias="country", alias="COUNTRY")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<Country>,
+
+    #[serde(default)]
     #[serde(alias="date", alias="DATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<Date>,
@@ -84,6 +99,39 @@ pub enum OS {
     Starts(String),
     #[serde(alias="ends", alias="ENDS")]
     Ends(String),
+    #[serde(alias="in", alias="IN")]
+    IN(Vec<String>)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Device {
+    #[serde(alias="eq", alias="EQ")]
+    EQ(String),
+    #[serde(alias="starts", alias="STARTS")]
+    Starts(String),
+    #[serde(alias="ends", alias="ENDS")]
+    Ends(String),
+    #[serde(alias="in", alias="IN")]
+    IN(Vec<String>)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Country {
+    #[serde(alias="eq", alias="EQ")]
+    EQ(String),
+    #[serde(alias="starts", alias="STARTS")]
+    Starts(String),
+    #[serde(alias="ends", alias="ENDS")]
+    Ends(String),
+    #[serde(alias="in", alias="IN")]
+    IN(Vec<String>)
+}
+
+/// The router compares the visitor's top language exactly, so only eq and in.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Lang {
+    #[serde(alias="eq", alias="EQ")]
+    EQ(String),
     #[serde(alias="in", alias="IN")]
     IN(Vec<String>)
 }

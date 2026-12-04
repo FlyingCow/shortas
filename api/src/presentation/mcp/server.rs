@@ -74,7 +74,7 @@ impl ShortasMcp {
     }
 
     #[tool(
-        description = "Get one link: its short URL, destination, tags, status and whether the owner's plan suspended it.",
+        description = "Get one link: its short URL, destination, tags, conditional rules, status and whether the owner's plan suspended it.",
         annotations(read_only_hint = true)
     )]
     async fn get_link(&self, Extension(parts): Parts, Parameters(args): Parameters<LinkArgs>) -> Outcome {
@@ -131,7 +131,7 @@ impl ShortasMcp {
     }
 
     #[tool(
-        description = "Create a short link to a destination URL on a domain from list_domains, with an optional custom path (one is generated otherwise) and tags. Returns the link's id and short URL. Counts toward the plan's routes limit.",
+        description = "Create a short link to a destination URL on a domain from list_domains, with an optional custom path (one is generated otherwise), tags, and conditional rules that send some clicks elsewhere: by country, language, operating system, browser, device, day, date or a percentage split. Returns the link's id and short URL. Counts toward the plan's routes limit.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     async fn create_link(&self, Extension(parts): Parts, Parameters(args): Parameters<CreateLinkArgs>) -> Outcome {
@@ -151,7 +151,7 @@ impl ShortasMcp {
     }
 
     #[tool(
-        description = "Change a link's destination URL or replace its tags. Fields not given stay as they are. Cannot change the short path, domain or status, or delete the link.",
+        description = "Change a link's destination URL, or replace its tags or its conditional rules (an empty list removes the rules). Fields not given stay as they are. Cannot change the short path, domain or status, or delete the link.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn update_link(&self, Extension(parts): Parts, Parameters(args): Parameters<UpdateLinkArgs>) -> Outcome {
@@ -164,6 +164,8 @@ impl ShortasMcp {
     name = "shortas",
     instructions = "Create, update, search and analyze Shortas short links as the signed-in user. \
 Tools act in the user's personal workspace unless a workspace_id from list_workspaces is given. \
-Plan limits apply: an UPGRADE_REQUIRED error names the entitlement, its limit and current usage."
+Plan limits apply: an UPGRADE_REQUIRED error names the entitlement, its limit and current usage. \
+A link's conditional rules are checked in order and the first match wins; update_link replaces all of them, \
+so read them with get_link first and send the full list back."
 )]
 impl ServerHandler for ShortasMcp {}
