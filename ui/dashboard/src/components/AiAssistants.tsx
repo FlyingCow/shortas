@@ -30,7 +30,7 @@ const CLIENTS: ClientGuide[] = [
           <li>In a chat, open the tools menu below the message box and make sure <strong>Shortas</strong> is switched on.</li>
         </ol>
         <Snippet label="server address" code={url} />
-        <p className="text-muted ai-note">
+        <p className="ai-note">
           Connectors added on Claude.ai also work in Claude Desktop and the Claude mobile apps. On Team and
           Enterprise plans, an organization owner adds the connector once; each member then connects with their
           own Shortas account.
@@ -131,7 +131,7 @@ const AiAssistants: React.FC = () => {
   return (
     <>
       <style>{styles}</style>
-      <div className="container" style={{ maxWidth: '820px' }}>
+      <div className="container ai-page" style={{ maxWidth: '820px' }}>
         <div className="page-header">
           <div className="page-title-section">
             <h1 className="page-title">AI assistants</h1>
@@ -195,7 +195,7 @@ const AiAssistants: React.FC = () => {
             <ul className="ai-examples">
               {EXAMPLES.map((e) => <li key={e}>“{e}”</li>)}
             </ul>
-            <p className="text-muted ai-note">
+            <p className="ai-note">
               It cannot delete links, block them, change their short path or domain, or manage domains,
               workspaces, members or conversions. Use the dashboard for those.
             </p>
@@ -222,10 +222,13 @@ const AiAssistants: React.FC = () => {
 };
 
 const styles = `
+  /* Bootstrap's .card sets its own dark text colour, which ignores the theme. */
+  .ai-page .card { color: var(--text-primary); }
+  .ai-page .cv-snippet pre { color: var(--text-primary); }
   .ai-clients { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
   .ai-steps { padding-left: 1.25rem; margin: 0 0 1rem; }
   .ai-steps li { margin-bottom: 0.4rem; }
-  .ai-note { font-size: 0.875rem; margin: 0.75rem 0 0; }
+  .ai-note { font-size: 0.875rem; margin: 0.75rem 0 0; color: var(--text-secondary); }
   .ai-examples { padding-left: 1.25rem; margin: 0; }
   .ai-examples li { margin-bottom: 0.4rem; }
 `;
