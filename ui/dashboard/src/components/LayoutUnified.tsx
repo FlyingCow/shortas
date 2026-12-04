@@ -15,6 +15,7 @@ import {
   Keyboard,
   Menu,
   Target,
+  Bot,
   X
 } from 'lucide-react';
 import { logout, getUserInfo } from '../config/keycloak';
@@ -28,6 +29,7 @@ import NotificationBell from './NotificationBell';
 import './DesignSystem.css';
 import { useEntitlement } from '../hooks/useEntitlement';
 import { LockMark } from './plans/PlanHints';
+import type { EntitlementKey } from '../utils/plans';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -58,13 +60,15 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   ];
 
   const conversionsLocked = useEntitlement('conversions').locked;
-  const navigation: { name: string; href: string; icon: typeof Home; locked?: boolean }[] = [
+  const mcpLocked = useEntitlement('mcp').locked;
+  const navigation: { name: string; href: string; icon: typeof Home; locked?: EntitlementKey }[] = [
     { name: 'Dashboard', href: '/dashboard', icon: Home },
     { name: 'Routes', href: '/routes', icon: LinkIcon },
     { name: 'Domains', href: '/domains', icon: Globe },
     { name: 'Workspaces', href: '/workspaces', icon: Briefcase },
     { name: 'Clickstream', href: '/clickstream', icon: Activity },
-    { name: 'Conversions', href: '/conversions', icon: Target, locked: conversionsLocked },
+    { name: 'Conversions', href: '/conversions', icon: Target, locked: conversionsLocked ? 'conversions' : undefined },
+    { name: 'AI assistants', href: '/ai', icon: Bot, locked: mcpLocked ? 'mcp' : undefined },
   ];
 
   const isActive = (path: string) =>
@@ -138,6 +142,9 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         } else if (n === 7) {
           navigate('/conversions');
           e.preventDefault();
+        } else if (n === 8) {
+          navigate('/ai');
+          e.preventDefault();
         } else if (n >= 1 && n <= 5) {
           const item = navigation[n - 1];
           if (item) {
@@ -184,7 +191,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 >
                   <Icon size={18} />
                   <span className="sidebar-nav-label">{item.name}</span>
-                  {item.locked && <LockMark entitlement="conversions" />}
+                  {item.locked && <LockMark entitlement={item.locked} />}
                 </Link>
               );
             })}
@@ -400,6 +407,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">5</kbd></td><td style={{ padding: '0.35rem 0' }}>Clickstream</td></tr>
                   <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">6</kbd></td><td style={{ padding: '0.35rem 0' }}>Settings</td></tr>
                   <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">7</kbd></td><td style={{ padding: '0.35rem 0' }}>Conversions</td></tr>
+                  <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">8</kbd></td><td style={{ padding: '0.35rem 0' }}>AI assistants</td></tr>
                   <tr><td colSpan={2} style={{ padding: '0.5rem 0 0.25rem 0', borderTop: '1px solid var(--border-primary)' }}></td></tr>
                   <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">R</kbd></td><td style={{ padding: '0.35rem 0' }}>Refresh (Dashboard)</td></tr>
                   <tr><td style={{ padding: '0.35rem 0.5rem 0.35rem 0' }}><kbd className="shortcut-kbd">Ctrl</kbd> / <kbd className="shortcut-kbd">Alt</kbd> + <kbd className="shortcut-kbd">N</kbd></td><td style={{ padding: '0.35rem 0' }}>New route (Routes)</td></tr>

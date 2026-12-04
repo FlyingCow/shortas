@@ -7,6 +7,7 @@ describe('Header', () => {
     expect(screen.getByText('Shortas')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Features' })).toHaveAttribute('href', '#features');
     expect(screen.getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how-it-works');
+    expect(screen.getByRole('link', { name: 'AI' })).toHaveAttribute('href', '#ai');
   });
 
   it('toggles the mobile menu open and closed', () => {

@@ -3,6 +3,7 @@ import './App.css';
 import Header from './components/Header';
 import Hero from './components/Hero';
 import Features from './components/Features';
+import AiAssistants from './components/AiAssistants';
 import OpenSource from './components/OpenSource';
 import HowItWorks from './components/HowItWorks';
 import Stats from './components/Stats';
@@ -14,6 +15,7 @@ function App() {
       <Header />
       <Hero />
       <Features />
+      <AiAssistants />
       <OpenSource />
       <HowItWorks />
       <Stats />

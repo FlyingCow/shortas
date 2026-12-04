@@ -16,6 +16,7 @@ const Header: React.FC = () => {
 
           <nav className={`nav ${isMenuOpen ? 'nav-open' : ''}`}>
             <a href="#features" className="nav-link" onClick={() => setIsMenuOpen(false)}>Features</a>
+            <a href="#ai" className="nav-link" onClick={() => setIsMenuOpen(false)}>AI</a>
             <a href="#how-it-works" className="nav-link" onClick={() => setIsMenuOpen(false)}>How It Works</a>
             <a href="#open-source" className="nav-link" onClick={() => setIsMenuOpen(false)}>Open Source</a>
             <a href="https://shortas.work/" target="_blank" rel="noopener noreferrer" className="nav-link">Docs</a>

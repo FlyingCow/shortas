@@ -7,7 +7,7 @@ title: Use Shortas from AI assistants (MCP)
 
 Shortas has a remote [MCP](https://modelcontextprotocol.io) server, so AI assistants such as Claude, Cursor and VS Code can create, update, search and analyze your short links for you.
 
-The server's address is your Shortas API host followed by `/mcp`. The examples below use `https://api.example.com/mcp`; replace `api.example.com` with your API host.
+The server's address is your Shortas API host followed by `/mcp`. The examples below use `https://api.example.com/mcp`; replace `api.example.com` with your API host. The dashboard's **AI assistants** page shows your address and these setup steps, ready to copy.
 
 You sign in with your Shortas account. The assistant can then do what you can do in the dashboard, within your plan, and nothing more. You don't need an API key or a client ID: each assistant registers itself with Shortas the first time you connect.
 

@@ -87,6 +87,23 @@ describe('LayoutUnified', () => {
     expect(screen.queryByTestId('plan-lock-conversions')).toBeNull();
   });
 
+  it("marks AI assistants locked only when the user's own plan lacks MCP", () => {
+    const user = (mcp: boolean) => ({
+      plan: { key: 'x', name: 'X' },
+      entitlements: { planKey: 'x', values: { mcp } },
+      usage: {},
+    });
+    mockWorkspaceState = { ...mockWorkspaceState, plan: user(false) };
+    const { unmount } = renderLayout();
+    expect(screen.getByRole('link', { name: /ai assistants/i })).toHaveAttribute('href', '/ai');
+    expect(screen.getByTestId('plan-lock-mcp')).toBeInTheDocument();
+    unmount();
+
+    mockWorkspaceState = { ...mockWorkspaceState, plan: user(true) };
+    renderLayout();
+    expect(screen.queryByTestId('plan-lock-mcp')).toBeNull();
+  });
+
   it('renders the page content passed as children', () => {
     renderLayout();
     expect(screen.getByText('page content')).toBeInTheDocument();
@@ -204,6 +221,12 @@ describe('LayoutUnified', () => {
       renderLayout();
       fireEvent.keyDown(document, { key: '7', altKey: true });
       expect(screen.getByTestId('current-path')).toHaveTextContent('/conversions');
+    });
+
+    it('Alt+8 navigates to AI assistants', () => {
+      renderLayout();
+      fireEvent.keyDown(document, { key: '8', altKey: true });
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ai');
     });
 
     it('ignores Alt+number shortcuts while an input is focused', () => {
