@@ -1,5 +1,5 @@
 import Keycloak from 'keycloak-js';
-import { getKeycloakUrl, getKeycloakClientId } from './runtimeEnv';
+import { getKeycloakUrl, getKeycloakClientId, getKeycloakRealm } from './runtimeEnv';
 import { debugLog, debugError } from '../utils/debug';
 
 // Initialize Keycloak instance with singleton pattern (config read at init so Docker env works)
@@ -9,7 +9,7 @@ const getKeycloakInstance = (): Keycloak => {
   if (!keycloakInstance) {
     const keycloakConfig = {
       url: getKeycloakUrl(),
-      realm: 'shortas-dev',
+      realm: getKeycloakRealm(),
       clientId: getKeycloakClientId(),
     };
     debugLog('Creating new Keycloak instance', keycloakConfig);
@@ -108,7 +108,7 @@ export const initializeKeycloak = async (options: any): Promise<boolean> => {
     if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
       helpfulMessage = `Keycloak server is not reachable at ${getKeycloakUrl()}. Please start Keycloak server or enable mock data mode (REACT_APP_USE_MOCK_DATA=true).`;
     } else if (error.message?.includes('404') || error.message?.includes('Not Found')) {
-      helpfulMessage = `Keycloak realm 'shortas-dev' not found. Please create the realm or enable mock data mode.`;
+      helpfulMessage = `Keycloak realm '${getKeycloakRealm()}' not found. Please create the realm or enable mock data mode.`;
     } else if (error.message?.includes('401') || error.message?.includes('Unauthorized')) {
       helpfulMessage = `Keycloak client '${getKeycloakClientId()}' is not properly configured. Please check client settings or enable mock data mode.`;
     }
