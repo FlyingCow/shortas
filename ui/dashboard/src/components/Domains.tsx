@@ -381,8 +381,9 @@ const Domains: React.FC = () => {
   }, []);
 
   const fetchDomains = async () => {
+    // `loading` starts true and covers the first load only: reloads after
+    // an edit keep the list on screen instead of flashing the page spinner.
     try {
-      setLoading(true);
       setError(null);
       const response = await apiService.domains.list({ page: 1, pageSize: 100 });
       setDomains(response.data);
@@ -652,7 +653,7 @@ const Domains: React.FC = () => {
     d.name.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  if (loading) return <LoadingSpinner />;
+  if (loading) return <div className="container"><LoadingSpinner message="Loading domains..." /></div>;
 
   if (error) {
     return (
@@ -660,7 +661,7 @@ const Domains: React.FC = () => {
         <div className="alert alert-error">
           <h3>Error Loading Domains</h3>
           <p>{error}</p>
-          <button className="btn btn-primary" onClick={fetchDomains}>Retry</button>
+          <button className="btn btn-primary" onClick={() => { setLoading(true); fetchDomains(); }}>Retry</button>
         </div>
       </div>
     );

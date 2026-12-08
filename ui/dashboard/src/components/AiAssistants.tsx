@@ -131,89 +131,91 @@ const AiAssistants: React.FC = () => {
   return (
     <>
       <style>{styles}</style>
-      <div className="container ai-page" style={{ maxWidth: '820px' }}>
-        <div className="page-header">
-          <div className="page-title-section">
-            <h1 className="page-title">AI assistants</h1>
-            <p className="page-subtitle">
-              Create, update, search and analyze your links from Claude, Cursor, VS Code and other MCP clients
-            </p>
-          </div>
-        </div>
-
-        {loaded && locked && (
-          <UpgradeHint
-            entitlement="mcp"
-            message="Using Shortas from AI assistants is part of the Pro plan. You can connect, but every request is refused until your own plan includes it."
-          />
-        )}
-
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h3 className="card-title"><Plug size={20} />Server address</h3>
-            <p className="card-subtitle">
-              Sign in with your Shortas account when the assistant asks. No API key or client ID is needed.
-            </p>
-          </div>
-          <div className="card-body">
-            <Snippet label="MCP server address" code={url} />
-          </div>
-        </div>
-
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h3 className="card-title"><Bot size={20} />Connect your assistant</h3>
-          </div>
-          <div className="card-body">
-            <div className="ai-clients" role="tablist" aria-label="AI assistant">
-              {CLIENTS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={c.id === client}
-                  className={`btn btn-sm ${c.id === client ? 'btn-primary' : 'btn-outline'}`}
-                  onClick={() => setClient(c.id)}
-                >
-                  {c.name}
-                </button>
-              ))}
+      <div className="container">
+        <div className="page-narrow ai-page">
+          <div className="page-header">
+            <div className="page-title-section">
+              <h1 className="page-title">AI assistants</h1>
+              <p className="page-subtitle">
+                Create, update, search and analyze your links from Claude, Cursor, VS Code and other MCP clients
+              </p>
             </div>
-            <div role="tabpanel" aria-label={guide.name}>{guide.steps(url)}</div>
           </div>
-        </div>
 
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h3 className="card-title"><Sparkles size={20} />What to ask</h3>
-            <p className="card-subtitle">
-              The assistant acts in your personal workspace unless you name another one, within your role and
-              your plan's limits.
-            </p>
-          </div>
-          <div className="card-body">
-            <ul className="ai-examples">
-              {EXAMPLES.map((e) => <li key={e}>“{e}”</li>)}
-            </ul>
-            <p className="ai-note">
-              It cannot delete links, block them, change their short path or domain, or manage domains,
-              workspaces, members or conversions. Use the dashboard for those.
-            </p>
-          </div>
-        </div>
+          {loaded && locked && (
+            <UpgradeHint
+              entitlement="mcp"
+              message="Using Shortas from AI assistants is part of the Pro plan. You can connect, but every request is refused until your own plan includes it."
+            />
+          )}
 
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h3 className="card-title"><ShieldOff size={20} />Disconnect</h3>
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div className="card-header">
+              <h3 className="card-title"><Plug size={20} />Server address</h3>
+              <p className="card-subtitle">
+                Sign in with your Shortas account when the assistant asks. No API key or client ID is needed.
+              </p>
+            </div>
+            <div className="card-body">
+              <Snippet label="MCP server address" code={url} />
+            </div>
           </div>
-          <div className="card-body">
-            <p style={{ marginTop: 0 }}>
-              Remove Shortas in your assistant's settings. To revoke an assistant's access on the Shortas side,
-              remove it under <strong>Applications</strong> in your account console.
-            </p>
-            <a className="btn btn-outline btn-sm" href={`${getAccountUrl()}/applications`} target="_blank" rel="noopener noreferrer">
-              Open account console
-            </a>
+
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div className="card-header">
+              <h3 className="card-title"><Bot size={20} />Connect your assistant</h3>
+            </div>
+            <div className="card-body">
+              <div className="ai-clients" role="tablist" aria-label="AI assistant">
+                {CLIENTS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={c.id === client}
+                    className={`btn btn-sm ${c.id === client ? 'btn-primary' : 'btn-outline'}`}
+                    onClick={() => setClient(c.id)}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+              <div role="tabpanel" aria-label={guide.name}>{guide.steps(url)}</div>
+            </div>
+          </div>
+
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div className="card-header">
+              <h3 className="card-title"><Sparkles size={20} />What to ask</h3>
+              <p className="card-subtitle">
+                The assistant acts in your personal workspace unless you name another one, within your role and
+                your plan's limits.
+              </p>
+            </div>
+            <div className="card-body">
+              <ul className="ai-examples">
+                {EXAMPLES.map((e) => <li key={e}>“{e}”</li>)}
+              </ul>
+              <p className="ai-note">
+                It cannot delete links, block them, change their short path or domain, or manage domains,
+                workspaces, members or conversions. Use the dashboard for those.
+              </p>
+            </div>
+          </div>
+
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div className="card-header">
+              <h3 className="card-title"><ShieldOff size={20} />Disconnect</h3>
+            </div>
+            <div className="card-body">
+              <p style={{ marginTop: 0 }}>
+                Remove Shortas in your assistant's settings. To revoke an assistant's access on the Shortas side,
+                remove it under <strong>Applications</strong> in your account console.
+              </p>
+              <a className="btn btn-outline btn-sm" href={`${getAccountUrl()}/applications`} target="_blank" rel="noopener noreferrer">
+                Open account console
+              </a>
+            </div>
           </div>
         </div>
       </div>

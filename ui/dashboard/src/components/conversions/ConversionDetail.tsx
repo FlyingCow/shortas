@@ -57,7 +57,7 @@ const ConversionDetail: React.FC<ConversionPageProps> = ({ workspaceId, canManag
   const setTab = (t: Tab) => navigate(`/conversions/${id}/${t}`);
 
   if (!conversion) {
-    return error ? <div className="container"><div className="alert alert-error">{error}</div></div> : <LoadingSpinner message="Loading conversion..." />;
+    return error ? <div className="container"><div className="alert alert-error">{error}</div></div> : <div className="container"><LoadingSpinner message="Loading conversion..." /></div>;
   }
 
   const domain = domains.find((d) => d.id === conversion.domainId)?.name;

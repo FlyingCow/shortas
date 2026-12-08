@@ -40,6 +40,7 @@ import {
 import { getCountryDisplayName } from '../utils/countries';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import LoadingSpinner from './LoadingSpinner';
+import RefreshButton from './RefreshButton';
 import WorldMap from './WorldMap';
 import ConversionsTile from './conversions/ConversionsTile';
 import { useAnalyticsPaused } from '../hooks/useAnalyticsPaused';
@@ -47,25 +48,8 @@ import { AnalyticsPausedPanel } from './plans/PlanHints';
 import './DesignSystem.css';
 
 // Dashboard-specific widgets not covered by the shared DesignSystem.css
-// primitives (tooltip, pie legend, bar list, attention list, refresh badge).
+// primitives (tooltip, pie legend, bar list, attention list).
 const dashboardStyles = `
-.db-refreshing {
-  position: fixed;
-  top: 70px;
-  right: 20px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-primary);
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-lg);
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  box-shadow: var(--shadow-lg);
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 .db-tooltip {
   background: var(--bg-elevated);
   border: 1px solid var(--border-primary);
@@ -256,15 +240,6 @@ const dashboardStyles = `
   color: var(--text-muted);
   display: flex;
   gap: 1rem;
-}
-
-@keyframes db-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.db-icon-spin {
-  animation: db-spin 1s linear infinite;
 }
 `;
 
@@ -555,7 +530,7 @@ const Dashboard: React.FC = () => {
   }
 
   if (loading && !analytics) {
-    return <LoadingSpinner message="Loading dashboard..." />;
+    return <div className="container"><LoadingSpinner message="Loading dashboard..." /></div>;
   }
 
   if (error && !analytics) {
@@ -600,29 +575,11 @@ const Dashboard: React.FC = () => {
     <>
       <style>{dashboardStyles}</style>
       <div className="container">
-        {/* Refreshing indicator */}
-        {loading && analytics && (
-          <div className="db-refreshing">
-            <RefreshCw size={14} className="db-icon-spin" />
-            Updating...
-          </div>
-        )}
-
         {/* Page Header */}
         <div className="page-header">
           <div className="page-title-section">
             <h1 className="page-title">Dashboard</h1>
             <p className="page-subtitle">Overview of your link performance and analytics</p>
-          </div>
-          <div className="page-actions">
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={fetchDashboardData}
-              disabled={loading}
-            >
-              <RefreshCw size={14} className={loading ? 'db-icon-spin' : ''} />
-              Refresh
-            </button>
           </div>
         </div>
 
@@ -640,9 +597,11 @@ const Dashboard: React.FC = () => {
                 </button>
               ))}
             </div>
+            <RefreshButton onClick={fetchDashboardData} loading={loading} label="Refresh dashboard" />
           </div>
         </div>
 
+        <div className={loading ? 'content-refreshing' : undefined} aria-busy={loading}>
         {/* Stats Grid */}
         <div className="stats-grid">
           <div className="stats-card">
@@ -1123,6 +1082,7 @@ const Dashboard: React.FC = () => {
               </div>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </>

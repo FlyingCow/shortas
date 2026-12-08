@@ -54,6 +54,7 @@ services:
       - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
       - ./keycloak/keycloak-theme:/opt/keycloak/themes/shortas/login:ro
       - ./keycloak/keycloak-theme-account:/opt/keycloak/themes/shortas/account:ro
+      - ./keycloak/keycloak-theme-admin:/opt/keycloak/themes/shortas/admin:ro
     depends_on:
       db:
         condition: service_healthy
@@ -75,6 +76,7 @@ services:
     volumes:
       - ./keycloak/mcp-setup.sh:/mcp-setup.sh:ro
       - ./keycloak/profile-setup.sh:/profile-setup.sh:ro
+      - ./keycloak/theme-setup.sh:/theme-setup.sh:ro
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: shortas-dev
@@ -99,6 +101,9 @@ services:
         TOKEN="$$TOKEN" sh /mcp-setup.sh
         # Registration asks for first and last name first: see profile-setup.sh.
         TOKEN="$$TOKEN" sh /profile-setup.sh
+        # Admin console uses the Shortas admin theme, and the account console menu
+        # shows the email: see theme-setup.sh.
+        TOKEN="$$TOKEN" sh /theme-setup.sh
     networks:
       - shortas-net
 

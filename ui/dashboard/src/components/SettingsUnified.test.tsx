@@ -51,6 +51,11 @@ describe('SettingsUnified', () => {
     expect(row('Clicks this month')).toMatch(/10,000.*7,200.*Resets January 1/);
   });
 
+  it('has a page title like the other pages', () => {
+    render(<Settings />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
+
   it('says so when the plan cannot be loaded', () => {
     render(<Settings />);
     expect(screen.getByText('Your plan could not be loaded.')).toBeInTheDocument();
@@ -74,16 +79,16 @@ describe('SettingsUnified', () => {
     expect(mockSetTheme).toHaveBeenCalledWith('light');
   });
 
-  it('links to the Keycloak account console for password and social login management', () => {
+  it('links to the account console page for password and two-factor authentication', () => {
     render(<Settings />);
 
     const changePassword = screen.getByRole('link', { name: /change password/i });
-    expect(changePassword).toHaveAttribute('href', expect.stringContaining('/realms/shortas-dev/account/#/security/signingin'));
+    expect(changePassword).toHaveAttribute('href', expect.stringContaining('/realms/shortas-dev/account/account-security/signing-in'));
     expect(changePassword).toHaveAttribute('target', '_blank');
     expect(changePassword).toHaveAttribute('rel', 'noopener noreferrer');
 
-    const socialLogins = screen.getByRole('link', { name: /social logins/i });
-    expect(socialLogins).toHaveAttribute('href', expect.stringContaining('/realms/shortas-dev/account/#/security/linked-accounts'));
+    // No identity providers are configured, so there are no social logins to manage.
+    expect(screen.queryByText(/social logins/i)).not.toBeInTheDocument();
   });
 
   it('points the account links at the configured Keycloak and realm', () => {
@@ -91,9 +96,7 @@ describe('SettingsUnified', () => {
     try {
       render(<Settings />);
       expect(screen.getByText('Change Password').closest('a')).toHaveAttribute(
-        'href', 'https://auth.example.com/realms/acme/account/#/security/signingin');
-      expect(screen.getByText('Social Logins').closest('a')).toHaveAttribute(
-        'href', 'https://auth.example.com/realms/acme/account/#/security/linked-accounts');
+        'href', 'https://auth.example.com/realms/acme/account/account-security/signing-in');
     } finally {
       delete window.__APP_ENV__;
     }

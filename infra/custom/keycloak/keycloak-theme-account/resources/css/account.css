@@ -1,21 +1,302 @@
-/* Shortas Account Console theme — light brand pass over keycloak.v3's
-   compiled PatternFly 5 React app. Deliberately NOT chasing PatternFly's
-   internal CSS-variable chains (many components re-declare them locally
-   per-selector rather than cascading from :root, so a variable-only
-   override isn't reliable) — these are direct, high-specificity
-   overrides of the few classes a visitor actually notices: primary
-   buttons, links, and the active nav item. Loaded after PatternFly's
-   own CSS (see theme.properties), so normal cascade order already
-   favors this file; !important is extra insurance given how many
-   pseudo-class variants (:hover/:focus/:active) redeclare these
-   properties internally. */
+/* Shortas Account Console theme: brand layer over keycloak.v3's compiled
+   PatternFly 5 app, giving it the dashboard's look (Inter, zinc surfaces,
+   blue accent, light sidebar and masthead).
+
+   Checked against Keycloak 26.8.2 (PatternFly 5). Approach, in order of
+   preference:
+   1. PatternFly *global* tokens on :root (font, primary, link colours).
+      This file loads after PatternFly's CSS, so equal-specificity :root
+      declarations here win.
+   2. PatternFly's own light-variant mappings (what .pf-m-light sets),
+      applied to the masthead and sidebar, which are dark by default.
+   3. Direct property overrides for the few surfaces whose look differs
+      from PatternFly's (rounded, fully bordered inputs; button radius).
+   The admin theme (keycloak-theme-admin/resources/css/admin.css) uses the
+   same token block: keep the two in step. */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
   --shortas-primary: #3b82f6;
   --shortas-primary-hover: #2563eb;
+  --shortas-primary-light: rgba(59, 130, 246, 0.12);
+  --shortas-text: #09090b;
+  --shortas-text-secondary: #3f3f46;
+  --shortas-text-muted: #71717a;
+  --shortas-bg: #ffffff;
+  --shortas-bg-secondary: #fafafa;
+  --shortas-bg-tertiary: #f4f4f5;
+  --shortas-border: #e4e4e7;
+  --shortas-border-strong: #d4d4d8;
+  --shortas-radius: 0.375rem;
+  --shortas-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  --pf-v5-global--FontFamily--text: var(--shortas-font);
+  --pf-v5-global--FontFamily--heading: var(--shortas-font);
+  --pf-v5-global--FontFamily--sans-serif: var(--shortas-font);
+  --pf-v5-global--FontFamily--redhat-updated--sans-serif: var(--shortas-font);
+  --pf-v5-global--FontFamily--redhat-updated--heading--sans-serif: var(--shortas-font);
+  --pf-v5-global--primary-color--100: var(--shortas-primary);
+  --pf-v5-global--primary-color--200: var(--shortas-primary-hover);
+  --pf-v5-global--link--Color: var(--shortas-primary);
+  --pf-v5-global--link--Color--hover: var(--shortas-primary-hover);
+  --pf-v5-global--active-color--100: var(--shortas-primary);
+  --pf-v5-global--Color--100: var(--shortas-text);
+  --pf-v5-global--Color--200: var(--shortas-text-muted);
+  --pf-v5-global--BorderRadius--sm: var(--shortas-radius);
+}
+
+body {
+  font-family: var(--shortas-font);
+  color: var(--shortas-text);
+}
+
+/* ── Masthead: white bar with the Shortas logo ─────────────────────── */
+.pf-v5-c-masthead {
+  --pf-v5-c-masthead--BackgroundColor: var(--shortas-bg);
+  --pf-v5-global--BackgroundColor--100: var(--shortas-bg);
+  --pf-v5-global--Color--100: var(--shortas-text);
+  --pf-v5-global--Color--200: var(--shortas-text-muted);
+  --pf-v5-global--BorderColor--100: var(--shortas-border);
+  --pf-v5-global--primary-color--100: var(--shortas-primary);
+  --pf-v5-global--link--Color: var(--shortas-primary);
+  --pf-v5-global--link--Color--hover: var(--shortas-primary-hover);
+  --pf-v5-global--icon--Color--light: var(--shortas-text-muted);
+  --pf-v5-global--icon--Color--dark: var(--shortas-text);
+  background-color: var(--shortas-bg) !important;
+  border-bottom: 1px solid var(--shortas-border);
+}
+
+.pf-v5-c-masthead .pf-v5-c-brand,
+.pf-v5-c-masthead__brand img {
+  height: 28px;
+  width: auto;
+}
+
+.pf-v5-c-masthead .pf-v5-c-button.pf-m-plain,
+.pf-v5-c-masthead .pf-v5-c-menu-toggle {
+  color: var(--shortas-text-secondary);
+}
+
+.pf-v5-c-menu-toggle {
+  --pf-v5-c-menu-toggle--BorderRadius: var(--shortas-radius);
+  --pf-v5-c-menu-toggle--before--BorderTopColor: var(--shortas-border-strong);
+  --pf-v5-c-menu-toggle--before--BorderRightColor: var(--shortas-border-strong);
+  --pf-v5-c-menu-toggle--before--BorderBottomColor: var(--shortas-border-strong);
+  --pf-v5-c-menu-toggle--before--BorderLeftColor: var(--shortas-border-strong);
+  --pf-v5-c-menu-toggle--before--BorderBottomWidth: 1px;
+  --pf-v5-c-menu-toggle--after--BorderBottomWidth: 0;
+  --pf-v5-c-menu-toggle--BackgroundColor: transparent;
+  --pf-v5-c-menu-toggle--Color: var(--shortas-text);
+  font-size: 0.875rem;
+}
+
+.pf-v5-c-menu-toggle::before,
+.pf-v5-c-menu-toggle::after {
+  border-radius: var(--shortas-radius);
+}
+
+.pf-v5-c-menu-toggle::after {
+  border: 0 !important;
+}
+
+.pf-v5-c-menu-toggle.pf-m-plain {
+  --pf-v5-c-menu-toggle--before--BorderTopColor: transparent;
+  --pf-v5-c-menu-toggle--before--BorderRightColor: transparent;
+  --pf-v5-c-menu-toggle--before--BorderBottomColor: transparent;
+  --pf-v5-c-menu-toggle--before--BorderLeftColor: transparent;
+}
+
+/* ── Sidebar navigation: light, like the dashboard ─────────────────── */
+.pf-v5-c-page__sidebar {
+  --pf-v5-c-page__sidebar--BackgroundColor: var(--shortas-bg-secondary);
+  --pf-v5-global--Color--100: var(--shortas-text);
+  --pf-v5-global--Color--200: var(--shortas-text-muted);
+  --pf-v5-global--BorderColor--100: var(--shortas-border);
+  --pf-v5-global--BackgroundColor--100: var(--shortas-bg-secondary);
+  --pf-v5-global--icon--Color--light: var(--shortas-text-muted);
+  --pf-v5-global--icon--Color--dark: var(--shortas-text);
+  background-color: var(--shortas-bg-secondary) !important;
+  border-right: 1px solid var(--shortas-border);
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav {
+  --pf-v5-c-nav__item--before--BorderColor: transparent;
+  --pf-v5-c-nav__link--Color: var(--shortas-text-secondary);
+  --pf-v5-c-nav__link--hover--Color: var(--shortas-text);
+  --pf-v5-c-nav__link--focus--Color: var(--shortas-text);
+  --pf-v5-c-nav__link--active--Color: var(--shortas-text);
+  --pf-v5-c-nav__link--m-current--Color: var(--shortas-primary);
+  --pf-v5-c-nav__link--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--hover--BackgroundColor: var(--shortas-bg-tertiary);
+  --pf-v5-c-nav__link--focus--BackgroundColor: var(--shortas-bg-tertiary);
+  --pf-v5-c-nav__link--active--BackgroundColor: var(--shortas-bg-tertiary);
+  --pf-v5-c-nav__link--m-current--BackgroundColor: var(--shortas-primary-light);
+  --pf-v5-c-nav__item--m-current--not--m-expanded__link--BackgroundColor: var(--shortas-primary-light);
+  --pf-v5-c-nav__link--before--BorderColor: transparent;
+  --pf-v5-c-nav__link--after--BorderColor: transparent;
+  --pf-v5-c-nav__link--m-current--after--BorderColor: var(--shortas-primary);
+  --pf-v5-c-nav__link--hover--after--BorderColor: transparent;
+  --pf-v5-c-nav__toggle--Color: var(--shortas-text-muted);
+  --pf-v5-c-nav__subnav--before--BorderColor: transparent;
+  --pf-v5-c-nav__section-title--Color: var(--shortas-text-muted);
+  --pf-v5-c-nav__section-title--BorderBottomColor: var(--shortas-border);
+  --pf-v5-c-nav__section-title--FontSize: 0.75rem;
+  padding: 0.75rem 0.5rem;
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav__section-title {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav__section-title .pf-v5-c-label {
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav__link {
+  border-radius: var(--shortas-radius);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav__link.pf-m-current,
+.pf-v5-c-page__sidebar .pf-v5-c-nav__item.pf-m-current:not(.pf-m-expandable) > .pf-v5-c-nav__link {
+  color: var(--shortas-primary) !important;
+  background-color: var(--shortas-primary-light) !important;
+  font-weight: 600;
+}
+
+/* An expanded group whose child is current: highlight the text only, so
+   only the child gets the filled background. */
+.pf-v5-c-page__sidebar .pf-v5-c-nav__item.pf-m-expandable.pf-m-current > .pf-v5-c-nav__link {
+  color: var(--shortas-text) !important;
+  background-color: transparent !important;
+}
+
+.pf-v5-c-page__sidebar .pf-v5-c-nav__item.pf-m-expandable.pf-m-current > .pf-v5-c-nav__link:hover {
+  background-color: var(--shortas-bg-tertiary) !important;
+}
+
+/* ── Page content ──────────────────────────────────────────────────── */
+.pf-v5-c-page__main,
+.pf-v5-c-page__main-section {
+  --pf-v5-c-page__main-section--BackgroundColor: var(--shortas-bg);
+}
+
+.pf-v5-c-title {
+  --pf-v5-c-title--m-4xl--FontWeight: 600;
+  --pf-v5-c-title--m-3xl--FontWeight: 600;
+  --pf-v5-c-title--m-2xl--FontWeight: 600;
+  --pf-v5-c-title--m-xl--FontWeight: 600;
+  --pf-v5-c-title--m-lg--FontWeight: 600;
+  --pf-v5-c-title--m-md--FontWeight: 600;
+  font-family: var(--shortas-font);
+  letter-spacing: -0.01em;
+  color: var(--shortas-text);
+}
+
+.pf-v5-c-page__main-section h1 {
+  font-weight: 600;
+}
+
+.pf-v5-c-content,
+.pf-v5-c-page__main-section p {
+  color: var(--shortas-text-secondary);
+}
+
+.pf-v5-c-card {
+  --pf-v5-c-card--BoxShadow: none;
+  border: 1px solid var(--shortas-border);
+  border-radius: 0.5rem;
+}
+
+.pf-v5-c-data-list {
+  --pf-v5-c-data-list__item--BorderBlockEndColor: var(--shortas-border);
+  --pf-v5-c-data-list--BorderTopColor: var(--shortas-border);
+}
+
+.pf-v5-c-jump-links__link {
+  --pf-v5-c-jump-links__link--before--BorderColor: var(--shortas-border);
+}
+
+.pf-v5-c-jump-links__item.pf-m-current .pf-v5-c-jump-links__link {
+  --pf-v5-c-jump-links__link--before--BorderColor: var(--shortas-primary);
+  --pf-v5-c-jump-links__link-text--Color: var(--shortas-primary);
+}
+
+/* ── Form controls: fully bordered and rounded, like the dashboard ─── */
+.pf-v5-c-form__label-text {
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+
+.pf-v5-c-form__label-required {
+  color: #ef4444;
+}
+
+.pf-v5-c-form-control {
+  /* PatternFly draws three sides with ::before and an underline with
+     ::after; draw all four sides with ::before and drop the underline. */
+  --pf-v5-c-form-control--BorderRadius: var(--shortas-radius);
+  --pf-v5-c-form-control--before--BorderTopColor: var(--shortas-border-strong);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--shortas-border-strong);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--shortas-border-strong);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--shortas-border-strong);
+  --pf-v5-c-form-control--before--BorderBottomWidth: 1px;
+  --pf-v5-c-form-control--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--hover--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--focus--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--focus--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-expanded--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--m-readonly--hover--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-readonly--focus--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--m-readonly--BackgroundColor: var(--shortas-bg-tertiary);
+  --pf-v5-c-form-control--m-disabled--BackgroundColor: var(--shortas-bg-tertiary);
+  border-radius: var(--shortas-radius);
+  font-size: 0.875rem;
+}
+
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after {
+  border-radius: var(--shortas-radius);
+}
+
+.pf-v5-c-form-control:hover::before {
+  border-color: #a1a1aa;
+}
+
+.pf-v5-c-form-control:focus-within {
+  box-shadow: 0 0 0 3px var(--shortas-primary-light);
+}
+
+.pf-v5-c-form-control:focus-within::before {
+  border-color: var(--shortas-primary);
+}
+
+/* ── Buttons and links ─────────────────────────────────────────────── */
+/* Control buttons attached to inputs (copy, clear, ...): same border as
+   the input instead of PatternFly's underline. */
+.pf-v5-c-button.pf-m-control::after {
+  border-color: var(--shortas-border-strong) !important;
+  border-radius: var(--shortas-radius);
+}
+
+.pf-v5-c-button {
+  --pf-v5-c-button--BorderRadius: var(--shortas-radius);
+  font-weight: 600;
+  font-size: 0.875rem;
 }
 
 .pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--shortas-primary);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--shortas-primary-hover);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--shortas-primary-hover);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--shortas-primary-hover);
   background-color: var(--shortas-primary) !important;
   color: #ffffff !important;
 }
@@ -24,6 +305,27 @@
 .pf-v5-c-button.pf-m-primary:focus,
 .pf-v5-c-button.pf-m-primary:active {
   background-color: var(--shortas-primary-hover) !important;
+}
+
+.pf-v5-c-button.pf-m-secondary {
+  --pf-v5-c-button--m-secondary--Color: var(--shortas-text);
+  --pf-v5-c-button--m-secondary--BackgroundColor: var(--shortas-bg);
+  --pf-v5-c-button--m-secondary--after--BorderColor: var(--shortas-border-strong);
+  --pf-v5-c-button--m-secondary--hover--Color: var(--shortas-text);
+  --pf-v5-c-button--m-secondary--hover--BackgroundColor: var(--shortas-bg-tertiary);
+  --pf-v5-c-button--m-secondary--hover--after--BorderColor: var(--shortas-border-strong);
+}
+
+.pf-v5-c-button.pf-m-danger {
+  --pf-v5-c-button--m-danger--BackgroundColor: #ef4444;
+  --pf-v5-c-button--m-danger--hover--BackgroundColor: #dc2626;
+  --pf-v5-c-button--m-danger--focus--BackgroundColor: #dc2626;
+  --pf-v5-c-button--m-danger--active--BackgroundColor: #dc2626;
+}
+
+.pf-v5-c-button.pf-m-link {
+  --pf-v5-c-button--m-link--Color: var(--shortas-primary);
+  --pf-v5-c-button--m-link--hover--Color: var(--shortas-primary-hover);
 }
 
 a,
@@ -35,8 +337,9 @@ a:hover {
   color: var(--shortas-primary-hover);
 }
 
-.pf-v5-c-nav__link.pf-m-current,
-.pf-v5-c-nav__link.pf-m-current::after {
-  color: var(--shortas-primary) !important;
-  border-color: var(--shortas-primary) !important;
+/* Links styled as nav/menu items keep their own colours. */
+.pf-v5-c-nav a,
+.pf-v5-c-menu a,
+.pf-v5-c-masthead a {
+  color: inherit;
 }

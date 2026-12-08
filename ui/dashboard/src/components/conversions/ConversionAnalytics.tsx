@@ -28,6 +28,7 @@ import {
 import { getCountryDisplayName as countryName } from '../../utils/countries';
 import Dropdown from '../Dropdown';
 import LoadingSpinner from '../LoadingSpinner';
+import RefreshButton from '../RefreshButton';
 import WorldMap from '../WorldMap';
 import {
   currencyFigures,
@@ -437,6 +438,8 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Bumped by the refresh button to fetch the same period again.
+  const [reload, setReload] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const filtersToggleRef = useRef<HTMLButtonElement>(null);
@@ -473,7 +476,7 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
     return () => {
       current = false;
     };
-  }, [conversion.workspaceId, conversion.id, days, segment, draft]);
+  }, [conversion.workspaceId, conversion.id, days, segment, draft, reload]);
 
   // Route names are looked up for the routes on show, a page of IDs at a time,
   // so workspaces with many routes still get names rather than IDs.
@@ -584,7 +587,7 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
   const totalCountry = data.countries.reduce((n, r) => n + r.conversions, 0);
 
   return (
-    <div className={`cva ${loading ? 'cva-loading' : ''}`} aria-busy={loading}>
+    <div className="cva">
       <div className="toolbar cva-toolbar">
         <div className="range-group" role="group" aria-label="Period">
           {PERIODS.map((p) => (
@@ -593,6 +596,7 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
             </button>
           ))}
         </div>
+        <RefreshButton onClick={() => setReload((n) => n + 1)} loading={loading} label="Refresh analytics" />
         {currencies.length > 1 && (
           <label className="cva-field">
             <span>Currency</span>
@@ -643,6 +647,7 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
         </div>
       </div>
 
+      <div className={`cva-body${loading ? ' content-refreshing' : ''}`} aria-busy={loading}>
       {error && <div className="alert alert-error">{error}</div>}
       {conversion.routeIds && conversion.routeIds.length > 0 && (
         <p className="cva-note">Figures cover this conversion's current routes for the whole period.</p>
@@ -696,6 +701,7 @@ const ConversionAnalytics: React.FC<{ conversion: ConversionDto }> = ({ conversi
         <Card title="Browsers">
           <RankedBars rows={data.browsers} />
         </Card>
+      </div>
       </div>
     </div>
   );
