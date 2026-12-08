@@ -47,11 +47,25 @@ describe('Pricing', () => {
     expect(screen.getByTestId('pricing-dedicated-price')).toHaveTextContent('Custom pricing');
   });
 
-  it('sends Free and Pro to the dashboard', () => {
+  it('sends Free to the dashboard and Pro to the dashboard with an upgrade intent', () => {
     window.__APP_ENV__ = { REACT_APP_DASHBOARD_URL: 'https://app.example.com' };
     render(<Pricing />);
     expect(within(card('Free')).getByRole('link', { name: 'Get started' })).toHaveAttribute('href', 'https://app.example.com');
-    expect(within(card('Pro')).getByRole('link', { name: 'Start free' })).toHaveAttribute('href', 'https://app.example.com');
+    expect(within(card('Pro')).getByRole('link', { name: 'Get Pro' })).toHaveAttribute('href', 'https://app.example.com/?upgrade=pro');
+    expect(within(card('Pro')).queryByRole('link', { name: 'Start free' })).toBeNull();
+  });
+
+  it('builds the Pro link from a dashboard URL with a trailing slash', () => {
+    window.__APP_ENV__ = { REACT_APP_DASHBOARD_URL: 'https://app.example.com/' };
+    render(<Pricing />);
+    expect(within(card('Pro')).getByRole('link', { name: 'Get Pro' })).toHaveAttribute('href', 'https://app.example.com/?upgrade=pro');
+  });
+
+  it('takes no payment details on the landing page', () => {
+    render(<Pricing />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+    expect(screen.queryByLabelText(/card|payment/i)).toBeNull();
   });
 
   it('opens an email to the default sales address', () => {

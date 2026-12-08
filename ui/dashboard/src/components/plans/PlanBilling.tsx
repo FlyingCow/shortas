@@ -1,0 +1,91 @@
+import React, { useState } from 'react';
+import { apiService, BillingDto } from '../../services/api';
+
+/** "January 31, 2027". */
+export function formatBillingDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** "pro" -> "Pro". */
+export function planLabel(key: string): string {
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+function errorMessage(err: any, fallback: string): string {
+  return err?.response?.data?.message || fallback;
+}
+
+interface Props {
+  billing?: BillingDto;
+  /** The key of the user's current plan. */
+  planKey: string;
+  /** Reload the plan, e.g. after a checkout was refused as already subscribed. */
+  onStale?: () => void;
+}
+
+/**
+ * Upgrade, renewal and payment state of the user's own plan. Renders nothing
+ * where billing is not set up: plans are then changed by an administrator.
+ */
+const PlanBilling: React.FC<Props> = ({ billing, planKey, onStale }) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!billing?.enabled) {
+    return <p>Plan changes are made by an administrator for now.</p>;
+  }
+
+  const go = async (action: () => Promise<string>, fallback: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      window.location.assign(await action());
+    } catch (err: any) {
+      if (err?.response?.status === 409) onStale?.();
+      setError(errorMessage(err, fallback));
+      setBusy(false);
+    }
+  };
+  const checkout = (key: string) => go(() => apiService.billing.checkout(key), 'Checkout could not be started. Please try again.');
+  const portal = () => go(() => apiService.billing.portal(), 'The billing portal could not be opened. Please try again.');
+
+  const sub = billing.subscription;
+  const active = sub?.givesAccess ? sub : null;
+  const upgrades = active ? [] : billing.purchasable.filter((key) => key !== planKey);
+  const planName = active?.planKey ? planLabel(active.planKey) : null;
+  const subscribedTo = planName ?? 'Your subscription';
+
+  return (
+    <div className="plan-billing" data-testid="plan-billing">
+      {active?.status === 'past_due' && (
+        <div className="alert alert-warning" role="alert">
+          Your last payment failed. Update your payment method to keep {planName ?? 'your plan'}.
+        </div>
+      )}
+      {active && active.status !== 'past_due' && (
+        <p data-testid="plan-renewal">
+          {active.cancelAtPeriodEnd
+            ? <>{subscribedTo} ends on <strong>{formatBillingDate(active.currentPeriodEnd)}</strong>. You keep it until then.</>
+            : <>{subscribedTo} renews on <strong>{formatBillingDate(active.currentPeriodEnd)}</strong>.</>}
+        </p>
+      )}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      <div className="plan-billing-actions">
+        {upgrades.map((key) => (
+          <button key={key} type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => checkout(key)}>
+            Upgrade to {planLabel(key)}
+          </button>
+        ))}
+        {sub && (
+          <button type="button" className={`btn btn-sm ${active?.status === 'past_due' ? 'btn-primary' : 'btn-secondary'}`} disabled={busy} onClick={portal}>
+            {active?.status === 'past_due' ? 'Update payment method' : 'Manage billing'}
+          </button>
+        )}
+      </div>
+      <p className="plan-note">Payments are handled by Polar, our merchant of record.</p>
+    </div>
+  );
+};
+
+export default PlanBilling;

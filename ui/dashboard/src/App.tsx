@@ -10,6 +10,8 @@ import { apiService } from './services/api';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AlertProvider, useAlert } from './contexts/AlertContext';
 import { WorkspaceProvider } from './contexts/WorkspaceContext';
+import { peekUpgradeIntent } from './utils/upgradeIntent';
+import UpgradeIntent from './components/plans/UpgradeIntent';
 import Dashboard from './components/DashboardUnified';
 import RoutesPage from './components/RoutesWithSidebar';
 import Domains from './components/Domains';
@@ -66,6 +68,12 @@ function AppContent() {
         const authenticated = await initializeKeycloak(keycloakInitOptions);
 
         if (!authenticated) {
+          // A visitor who came to buy a plan goes straight to sign-in (where
+          // they can also sign up) instead of the signed-out page.
+          if (peekUpgradeIntent()) {
+            await keycloak.login(keycloakLoginOptions);
+            return;
+          }
           setState({
             keycloakInitialized: true,
             authenticated: false,
@@ -177,6 +185,7 @@ function AppContent() {
             <Navigate to="/setup" replace />
           ) : (
             <WorkspaceProvider>
+              <UpgradeIntent />
               <Layout>
                 <Routes>
                   <Route path="/" element={<Navigate to="/dashboard" replace />} />

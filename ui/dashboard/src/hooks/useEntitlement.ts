@@ -12,7 +12,7 @@ export interface EntitlementState {
   used?: number;
 }
 
-const WORKSPACE_SCOPED: EntitlementKey[] = ['conversions', 'workspace_members', 'routes', 'monthly_clicks'];
+export const WORKSPACE_SCOPED: EntitlementKey[] = ['conversions', 'workspace_members', 'routes', 'monthly_clicks'];
 
 /**
  * What the plan allows for `key`, for display. Workspace-scoped keys
@@ -59,4 +59,16 @@ export function useEntitlement(key: EntitlementKey): EntitlementState {
 export function useWorkspaceSuspended(): boolean {
   const { entitlements } = useWorkspace();
   return entitlements?.suspended ?? false;
+}
+
+/**
+ * Whether the signed-in user owns the current workspace. Workspace-scoped
+ * entitlements follow the Owner's plan, so only the Owner can upgrade them;
+ * a member buying a plan for themselves would not change what the workspace
+ * allows. True when unknown.
+ */
+export function useOwnsCurrentWorkspace(): boolean {
+  const { workspaces, currentWorkspaceId } = useWorkspace();
+  const current = workspaces?.find((ws) => ws.id === currentWorkspaceId);
+  return !current || (current.userRole !== 'Admin' && current.userRole !== 'Member');
 }

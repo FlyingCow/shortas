@@ -373,6 +373,7 @@ impl World {
             notification: Arc::new(MockNotificationRepository::new()),
             plan: Arc::new(self.plan_repo()),
             conversion: Arc::new(conversions),
+            subscription: Arc::new(crate::domain::traits::MockSubscriptionRepository::new()),
         };
         AppState::assemble(settings, repos, Arc::new(MockEmailSender::new()), Some(Arc::new(clicks)))
             .await

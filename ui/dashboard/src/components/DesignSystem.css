@@ -5420,3 +5420,20 @@ body.nav-drawer-open {
 .plan-footnotes p:last-child {
   margin-bottom: 0;
 }
+.plan-billing {
+  margin-top: var(--space-sm);
+}
+.plan-billing .alert {
+  margin-bottom: var(--space-sm);
+}
+.plan-billing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0;
+}
+@media (max-width: 640px) {
+  .plan-billing-actions .btn {
+    flex: 1 1 100%;
+  }
+}

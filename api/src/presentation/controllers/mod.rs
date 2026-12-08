@@ -1,5 +1,6 @@
 //! API controllers for all endpoints.
 
+pub mod billing;
 pub mod certificates;
 pub mod clickstream;
 pub mod conversions;
@@ -14,6 +15,7 @@ pub mod user;
 pub mod users;
 pub mod workspaces;
 
+pub use billing::*;
 pub use certificates::*;
 pub use clickstream::*;
 pub use conversions::*;
@@ -50,8 +52,8 @@ fn with_options(router: Router) -> Router {
     router.options(cors_preflight)
 }
 
-/// Build all API routes.
-pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings) -> Router {
+/// Build all API routes. The billing routes exist only when `billing_enabled`.
+pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings, billing_enabled: bool) -> Router {
     let jwt_auth = JwtAuth::new(jwt_settings.clone());
     let rate_limiter = RateLimiter::new();
 
@@ -64,6 +66,12 @@ pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings) -> Route
         .push(with_options(Router::with_path("api/v1/domains/shared").get(domains::list_shared_domains)))
         // Public invitation preview, used by the unauthenticated email-link landing page.
         .push(Router::with_path("api/v1").push(invitations::invitations_public_controller()));
+    // Polar's webhook: signature-checked, outside JWT auth and the per-user rate limit.
+    let public_routes = if billing_enabled {
+        public_routes.push(Router::with_path("api/v1").push(billing::billing_webhook_controller()))
+    } else {
+        public_routes
+    };
 
     // Protected routes (auth required) - mounted at /api/v1
     let protected_routes = Router::with_path("api/v1")
@@ -82,6 +90,8 @@ pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings) -> Route
         .push(certificates::certificates_controller())
         .push(clickstream::clickstream_controller())
         .push(user::user_controller());
+    let protected_routes =
+        if billing_enabled { protected_routes.push(billing::billing_controller()) } else { protected_routes };
 
     // Remote MCP server: same JWT auth and the same rate-limit buckets as /api/v1.
     let mcp_routes = super::mcp::mcp_routes(super::mcp::McpMount {
@@ -96,4 +106,51 @@ pub fn api_routes(jwt_settings: JwtSettings, mcp_settings: McpSettings) -> Route
         .push(public_routes)
         .push(mcp_routes)
         .push(protected_routes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use salvo::test::TestClient;
+
+    async fn status(service: &Service, path: &str) -> u16 {
+        TestClient::post(format!("http://localhost{path}")).send(service).await.status_code.unwrap().as_u16()
+    }
+
+    const BILLING_PATHS: [&str; 3] = ["/api/v1/billing/polar/webhook", "/api/v1/billing/checkout", "/api/v1/billing/portal"];
+
+    #[tokio::test]
+    async fn billing_routes_are_absent_when_billing_is_off() {
+        let service = Service::new(api_routes(JwtSettings::default(), McpSettings::default(), false));
+        for path in BILLING_PATHS {
+            assert_eq!(status(&service, path).await, 404, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn billing_routes_exist_when_billing_is_on() {
+        let service = Service::new(api_routes(JwtSettings::default(), McpSettings::default(), true));
+        for path in BILLING_PATHS {
+            assert_ne!(status(&service, path).await, 404, "{path}");
+        }
+        // Checkout and portal need a signed-in user; the webhook does not.
+        assert_eq!(status(&service, "/api/v1/billing/checkout").await, 401);
+        assert_eq!(status(&service, "/api/v1/billing/portal").await, 401);
+    }
+
+    #[tokio::test]
+    async fn openapi_lists_billing_endpoints_only_when_enabled() {
+        let doc = |billing| {
+            let router = api_routes(JwtSettings::default(), McpSettings::default(), billing);
+            salvo::oapi::OpenApi::new("t", "1").merge_router(&router).to_json().unwrap()
+        };
+        let on = doc(true);
+        for path in BILLING_PATHS {
+            assert!(on.contains(&format!("\"{path}\"")), "{path} missing");
+        }
+        for op in ["create_checkout", "create_portal_session", "polar_webhook"] {
+            assert!(on.contains(op), "{op} missing");
+        }
+        assert!(!doc(false).contains("/api/v1/billing"));
+    }
 }

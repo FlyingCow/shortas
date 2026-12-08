@@ -676,12 +676,35 @@ export interface ClickUsageDto {
   resetsAt: string;
 }
 
+/** The caller's subscription, as last synced from the billing provider. */
+export interface SubscriptionSummaryDto {
+  /** The provider's status: active, trialing, past_due, canceled, unpaid, ... */
+  status: string;
+  /** The plan its product is linked to. */
+  planKey: string | null;
+  /** Whether it currently gives the plan (active, trialing or past due). */
+  givesAccess: boolean;
+  currentPeriodEnd: string | null;
+  /** Cancelled: it ends at currentPeriodEnd instead of renewing. */
+  cancelAtPeriodEnd: boolean;
+}
+
+/** Paid plans. `enabled` is false where billing is not set up (e.g. self-hosted). */
+export interface BillingDto {
+  enabled: boolean;
+  /** Plan keys a checkout can be started for. */
+  purchasable: string[];
+  subscription: SubscriptionSummaryDto | null;
+}
+
 /** The caller's own plan. */
 export interface PlanSummaryDto {
   plan: PlanDto;
   entitlements: EntitlementsDto;
   usage: Partial<Record<EntitlementKey, ResourceUsageDto>>;
   clickUsage: ClickUsageDto;
+  /** Absent from APIs older than billing; treat as disabled. */
+  billing?: BillingDto;
 }
 
 /** What applies inside a workspace: its Owner's entitlements. */
@@ -1216,11 +1239,27 @@ export const apiService = {
     },
   },
 
+  billing: {
+    /** Start a checkout for `plan`; returns the URL to send the user to. */
+    checkout: async (plan: string): Promise<string> => {
+      const response = await routerApi.post('/billing/checkout', { plan });
+      return response.data.url;
+    },
+    /** Open the billing provider's customer portal; returns its URL. */
+    portal: async (): Promise<string> => {
+      const response = await routerApi.post('/billing/portal');
+      return response.data.url;
+    },
+  },
+
   // Workspaces API
   plans: {
-    /** The caller's plan, entitlements and usage. */
-    mine: async (): Promise<PlanSummaryDto> => {
-      const response = await routerApi.get('/user/plan');
+    /**
+     * The caller's plan, entitlements, usage and billing state. `sync` first
+     * re-reads the subscription from the billing provider (after checkout).
+     */
+    mine: async (options?: { sync?: boolean }): Promise<PlanSummaryDto> => {
+      const response = await routerApi.get('/user/plan', options?.sync ? { params: { sync: 1 } } : undefined);
       return response.data;
     },
     /** The workspace Owner's entitlements. */

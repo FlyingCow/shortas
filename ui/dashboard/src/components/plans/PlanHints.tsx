@@ -3,24 +3,41 @@ import { Link } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { EntitlementKey, entitlementLabel, formatResetDate } from '../../utils/plans';
 import type { AnalyticsPause } from '../../hooks/useAnalyticsPaused';
+import { useOwnsCurrentWorkspace, WORKSPACE_SCOPED } from '../../hooks/useEntitlement';
 
 /** Where the plan, its limits and usage are shown. */
 export const PLAN_PAGE = '/settings#plan';
+
+/** Said instead of the upgrade link to someone who does not own the workspace. */
+export const OWNER_UPGRADES = 'Only the workspace Owner can upgrade their plan.';
 
 interface UpgradeHintProps {
   entitlement: EntitlementKey;
   /** Overrides the default sentence. */
   message?: string;
+  /**
+   * Whether the viewer owns the workspace the hint is about. Defaults to the
+   * current workspace's Owner for workspace-scoped entitlements, and to true
+   * for the user's own ones.
+   */
+  viewerIsOwner?: boolean;
 }
 
-/** A locked feature: what the plan lacks, and where to see the plan. */
-export const UpgradeHint: React.FC<UpgradeHintProps> = ({ entitlement, message }) => (
-  <div className="alert alert-info upgrade-hint" role="note" data-entitlement={entitlement}>
-    <Lock size={16} aria-hidden />{' '}
-    {message ?? `${entitlementLabel(entitlement)} is not included in your plan.`}{' '}
-    <Link to={PLAN_PAGE}>Upgrade your plan</Link>
-  </div>
-);
+/**
+ * A locked feature: what the plan lacks, and where to upgrade it. Members
+ * are not sent to their own plan for a limit of the Owner's plan.
+ */
+export const UpgradeHint: React.FC<UpgradeHintProps> = ({ entitlement, message, viewerIsOwner }) => {
+  const ownsCurrent = useOwnsCurrentWorkspace();
+  const canUpgrade = viewerIsOwner ?? (!WORKSPACE_SCOPED.includes(entitlement) || ownsCurrent);
+  return (
+    <div className="alert alert-info upgrade-hint" role="note" data-entitlement={entitlement}>
+      <Lock size={16} aria-hidden />{' '}
+      {message ?? `${entitlementLabel(entitlement)} is not included in your plan.`}{' '}
+      {canUpgrade ? <Link to={PLAN_PAGE}>Upgrade your plan</Link> : OWNER_UPGRADES}
+    </div>
+  );
+};
 
 /** A small lock beside a nav item or button the plan does not allow. */
 export const LockMark: React.FC<{ entitlement: EntitlementKey }> = ({ entitlement }) => (
@@ -49,6 +66,7 @@ export const SuspendedWorkspaceHint: React.FC = () => (
 
 /** Shown instead of charts while the Owner is over their monthly click limit. */
 export const AnalyticsPausedPanel: React.FC<{ pause: AnalyticsPause }> = ({ pause }) => {
+  const canUpgrade = useOwnsCurrentWorkspace();
   const count = (n: number) => n.toLocaleString('en-US');
   const over = pause.used != null && pause.limit != null
     ? `This workspace's links received ${count(pause.used)} clicks this month, more than the ${count(pause.limit)} its Owner's plan includes.`
@@ -65,7 +83,11 @@ export const AnalyticsPausedPanel: React.FC<{ pause: AnalyticsPause }> = ({ paus
         <p className="text-muted" style={{ margin: '0 0 1rem' }}>
           Links keep working and every click is still recorded. {back}
         </p>
-        <Link className="btn btn-primary btn-sm" to={PLAN_PAGE}>Upgrade your plan</Link>
+        {canUpgrade ? (
+          <Link className="btn btn-primary btn-sm" to={PLAN_PAGE}>Upgrade your plan</Link>
+        ) : (
+          <p className="text-muted" style={{ margin: 0 }}>{OWNER_UPGRADES}</p>
+        )}
       </div>
     </div>
   );

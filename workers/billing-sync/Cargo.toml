@@ -1,0 +1,34 @@
+[package]
+name = "billing-sync"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+
+[[bin]]
+name = "billing-sync"
+path = "src/main.rs"
+
+[dependencies]
+# Reuses `api`'s billing service, Polar client, repositories and settings,
+# so the webhook and this re-sync share one implementation.
+api = { path = "../../api" }
+
+tokio.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+dotenv.workspace = true
+sqlx.workspace = true
+
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-loki.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+api = { path = "../../api", features = ["mocks"] }
+mockall.workspace = true
+uuid.workspace = true

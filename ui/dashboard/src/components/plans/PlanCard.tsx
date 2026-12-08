@@ -3,6 +3,8 @@ import { CreditCard } from 'lucide-react';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
 import { PlanPriceDto } from '../../services/api';
 import { EntitlementKey, entitlementLabel, formatLimit, formatResetDate } from '../../utils/plans';
+import PlanBilling from './PlanBilling';
+import CheckoutReturn from './CheckoutReturn';
 
 const ROWS: { key: EntitlementKey; note?: string }[] = [
   { key: 'conversions' },
@@ -30,7 +32,7 @@ export function formatPrice(price?: PlanPriceDto | null): string {
 
 /** The signed-in user's plan: what it allows, and what is in use. */
 const PlanCard: React.FC = () => {
-  const { plan } = useWorkspace();
+  const { plan, refreshEntitlements } = useWorkspace();
 
   return (
     <div className="card" id="plan" style={{ marginBottom: '1.5rem' }}>
@@ -44,6 +46,7 @@ const PlanCard: React.FC = () => {
         </p>
       </div>
       <div className="card-body">
+        <CheckoutReturn onConfirmed={refreshEntitlements} />
         {!plan ? (
           <p className="text-sm text-muted">Your plan could not be loaded.</p>
         ) : (
@@ -82,7 +85,7 @@ const PlanCard: React.FC = () => {
                   Suspended items are over your plan's limits. Upgrade to restore them, or swap one for an active one where it is listed.
                 </p>
               )}
-              <p>Plan changes are made by an administrator for now.</p>
+              <PlanBilling billing={plan.billing} planKey={plan.plan.key} onStale={refreshEntitlements} />
             </div>
           </>
         )}

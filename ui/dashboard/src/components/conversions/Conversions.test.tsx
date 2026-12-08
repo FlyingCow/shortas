@@ -554,10 +554,20 @@ describe('plan', () => {
     open('/conversions');
     await screen.findByText('Purchase');
     expect(screen.getByRole('note')).toHaveTextContent(/not included in this workspace Owner's plan/);
-    expect(screen.getByRole('link', { name: 'Upgrade your plan' })).toHaveAttribute('href', '/settings#plan');
+    // An Admin isn't sent to their own plan: only the Owner's plan matters here.
+    expect(screen.queryByRole('link', { name: 'Upgrade your plan' })).toBeNull();
+    expect(screen.getByRole('note')).toHaveTextContent('Only the workspace Owner can upgrade their plan.');
     expect(screen.queryByText('New Conversion')).toBeNull();
     expect(screen.getByText('Suspended by plan')).toBeInTheDocument();
     expect(button('Pause')).toBeInTheDocument(); // still manageable
+  });
+
+  it('links the Owner to their plan when it lacks conversions', async () => {
+    mockRole = 'Owner';
+    mockEntitlements = ownerPlan(false);
+    open('/conversions');
+    await screen.findByText('Purchase');
+    expect(screen.getByRole('link', { name: 'Upgrade your plan' })).toHaveAttribute('href', '/settings#plan');
   });
 
   it('hides activate on a draft when not entitled, and unlocks when entitled', async () => {

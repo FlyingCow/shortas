@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "api",
+    "workers/billing-sync",
     "workers/cert-bot",
     "workers/domain-verifier",
     "workers/notification-worker",

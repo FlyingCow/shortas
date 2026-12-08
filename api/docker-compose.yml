@@ -110,6 +110,14 @@ services:
       - APP__EMAIL__SMTP_PORT=1025
       - APP__EMAIL__FROM_ADDRESS=no-reply@shortas.space
       - APP__EMAIL__DASHBOARD_BASE_URL=http://localhost:3000
+      # Paid plans through Polar's sandbox. Off unless POLAR_ACCESS_TOKEN is set in
+      # the shell (or infra/custom/.env). Polar can't reach localhost for
+      # webhooks; after checkout the dashboard syncs via /user/plan?sync=1.
+      - APP__BILLING__POLAR__API_URL=${POLAR_API_URL:-https://sandbox-api.polar.sh}
+      - APP__BILLING__POLAR__ACCESS_TOKEN=${POLAR_ACCESS_TOKEN:-}
+      - APP__BILLING__POLAR__WEBHOOK_SECRET=${POLAR_WEBHOOK_SECRET:-}
+      - APP__BILLING__POLAR__SUCCESS_URL=http://localhost:3000/settings?checkout={CHECKOUT_ID}
+      - APP__BILLING__POLAR__PRODUCTS__PRO=${POLAR_PRO_PRODUCT_ID:-}
       # Shared domains (default: shortas.space)
       # - APP__SHARED_DOMAINS__NAMES__0=shortas.space
     healthcheck:
@@ -125,6 +133,34 @@ services:
         condition: service_healthy
       shortas-mailhog:
         condition: service_started
+    networks:
+      - shortas-net
+
+  billing-sync:
+    build:
+      context: ..
+      dockerfile: workers/billing-sync/Dockerfile
+    container_name: shortas-billing-sync
+    # Exits successfully when billing is off; only restart it after a crash.
+    restart: on-failure
+    environment:
+      - RUST_LOG=info
+      - APP_RUN_MODE=development
+      - APP__DATABASE__HOST=shortas-api-postgres
+      - APP__DATABASE__PORT=5432
+      - APP__DATABASE__USERNAME=shortas_user
+      - APP__DATABASE__PASSWORD=shortas_password
+      - APP__DATABASE__DATABASE=shortas_dev_db
+      - APP__DATABASE__MAX_CONNECTIONS=2
+      # Same Polar settings as api (see there).
+      - APP__BILLING__POLAR__API_URL=${POLAR_API_URL:-https://sandbox-api.polar.sh}
+      - APP__BILLING__POLAR__ACCESS_TOKEN=${POLAR_ACCESS_TOKEN:-}
+      - APP__BILLING__POLAR__WEBHOOK_SECRET=${POLAR_WEBHOOK_SECRET:-}
+      - APP__BILLING__POLAR__SUCCESS_URL=http://localhost:3000/settings?checkout={CHECKOUT_ID}
+      - APP__BILLING__POLAR__PRODUCTS__PRO=${POLAR_PRO_PRODUCT_ID:-}
+    depends_on:
+      shortas-api-postgres:
+        condition: service_healthy
     networks:
       - shortas-net
 

@@ -9,7 +9,10 @@ jest.mock('../contexts/ThemeContext', () => ({
 }));
 
 let mockPlan: any = null;
-jest.mock('../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ plan: mockPlan }) }));
+jest.mock('../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ plan: mockPlan, refreshEntitlements: jest.fn() }) }));
+// The plan card's billing parts have their own tests (components/plans).
+jest.mock('../services/api', () => ({ apiService: { billing: { checkout: jest.fn(), portal: jest.fn() } } }));
+jest.mock('./plans/CheckoutReturn', () => ({ __esModule: true, default: () => null }));
 
 describe('SettingsUnified', () => {
   beforeEach(() => {

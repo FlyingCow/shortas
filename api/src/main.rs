@@ -150,7 +150,7 @@ async fn main() -> Result<()> {
     }
 
     // Build router
-    let api_router = api_routes(settings.jwt.clone(), settings.mcp.clone());
+    let api_router = api_routes(settings.jwt.clone(), settings.mcp.clone(), settings.billing.enabled());
 
     // Add OpenAPI documentation
     let doc = OpenApi::new("Management API", env!("CARGO_PKG_VERSION")).merge_router(&api_router);

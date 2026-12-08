@@ -756,6 +756,7 @@ const MembersModal: React.FC<MembersModalProps> = ({ workspace, canManage, isOwn
           {canManage && !suspended && !memberRoom && entitlements && (
             <UpgradeHint
               entitlement="workspace_members"
+              viewerIsOwner={isOwnerViewer}
               message={`The Owner's plan allows ${entitlements.entitlements.values.workspace_members} members and invitations, and ${entitlements.memberUsage.used} are in use.`}
             />
           )}
