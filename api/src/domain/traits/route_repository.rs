@@ -17,6 +17,64 @@ pub struct RouteFilters {
     pub search: Option<String>,
     /// Only these routes.
     pub ids: Option<Vec<Uuid>>,
+    /// Order of the listed routes.
+    pub sort: RouteSort,
+}
+
+/// Order of a route list. Each order ends on the route id, so pages stay
+/// stable when creation times or links are equal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RouteSort {
+    /// Most recently created first.
+    #[default]
+    CreatedDesc,
+    /// Oldest first.
+    CreatedAsc,
+    /// By link, A to Z.
+    LinkAsc,
+}
+
+impl RouteSort {
+    /// Parses the `sort` query value: `created_desc`, `created_asc` or `link_asc`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "created_desc" => Some(Self::CreatedDesc),
+            "created_asc" => Some(Self::CreatedAsc),
+            "link_asc" => Some(Self::LinkAsc),
+            _ => None,
+        }
+    }
+
+    /// The SQL `ORDER BY` list for this order, over the `routes` table aliased `r`.
+    pub fn order_by(self) -> &'static str {
+        match self {
+            Self::CreatedDesc => "r.created_at DESC, r.id DESC",
+            Self::CreatedAsc => "r.created_at ASC, r.id ASC",
+            Self::LinkAsc => "lower(r.link) ASC, r.link ASC, r.id ASC",
+        }
+    }
+}
+
+#[cfg(test)]
+mod route_sort_tests {
+    use super::RouteSort;
+
+    #[test]
+    fn parses_known_orders_only() {
+        assert_eq!(RouteSort::parse("created_desc"), Some(RouteSort::CreatedDesc));
+        assert_eq!(RouteSort::parse("created_asc"), Some(RouteSort::CreatedAsc));
+        assert_eq!(RouteSort::parse("link_asc"), Some(RouteSort::LinkAsc));
+        assert_eq!(RouteSort::parse("clicks_desc"), None);
+        assert_eq!(RouteSort::parse("r.link; DROP TABLE routes"), None);
+    }
+
+    #[test]
+    fn every_order_ends_on_the_route_id() {
+        for sort in [RouteSort::CreatedDesc, RouteSort::CreatedAsc, RouteSort::LinkAsc] {
+            assert!(sort.order_by().contains("r.id"), "{sort:?}");
+        }
+        assert_eq!(RouteSort::default(), RouteSort::CreatedDesc);
+    }
 }
 
 /// Paginated result.

@@ -11,7 +11,7 @@ use crate::application::dto::{
 };
 use crate::application::services::route_owner_filter;
 use crate::domain::entities::ApiError;
-use crate::domain::traits::RouteFilters;
+use crate::domain::traits::{RouteFilters, RouteSort};
 use crate::presentation::middleware::{
     render_created, render_error, render_no_content, render_success, DepotExt, UserExt,
 };
@@ -64,6 +64,18 @@ fn parse_route_ids(raw: Option<&str>) -> Result<Option<Vec<Uuid>>, ApiError> {
     Ok(Some(ids))
 }
 
+/// Parses the `sort` parameter of the route list; absent means newest first.
+fn parse_route_sort(raw: Option<&str>) -> Result<RouteSort, ApiError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(RouteSort::default()),
+        Some(value) => RouteSort::parse(value).ok_or_else(|| {
+            ApiError::validation(format!(
+                "Invalid sort '{value}': use created_desc, created_asc or link_asc"
+            ))
+        }),
+    }
+}
+
 /// List routes with pagination and filters.
 #[endpoint(
     operation_id = "list_routes",
@@ -76,10 +88,12 @@ fn parse_route_ids(raw: Option<&str>) -> Result<Option<Vec<Uuid>>, ApiError> {
         ("search" = Option<String>, Query, description = "Search query"),
         ("status" = Option<String>, Query, description = "Filter by status"),
         ("workspaceId" = Option<String>, Query, description = "Filter by workspace ID"),
-        ("ids" = Option<String>, Query, description = "Only these routes: comma-separated route IDs, at most 100")
+        ("ids" = Option<String>, Query, description = "Only these routes: comma-separated route IDs, at most 100"),
+        ("sort" = Option<String>, Query, description = "Order: created_desc (default, newest first), created_asc, or link_asc")
     ),
     responses(
-        (status_code = 200, description = "Routes list", body = PaginatedRoutesDto)
+        (status_code = 200, description = "Routes list", body = PaginatedRoutesDto),
+        (status_code = 400, description = "Invalid ids or sort")
     )
 )]
 pub async fn list_routes(req: &mut Request, depot: &mut Depot, res: &mut Response) {
@@ -112,11 +126,20 @@ pub async fn list_routes(req: &mut Request, depot: &mut Depot, res: &mut Respons
         }
     };
 
+    let sort = match parse_route_sort(req.query::<String>("sort").as_deref()) {
+        Ok(sort) => sort,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
+
     let filters = RouteFilters {
         search,
         status,
         workspace_id,
         ids,
+        sort,
         // owner_id intentionally left unset here - RouteService::list defaults
         // it to the caller only when there's no workspace context, so that a
         // workspace-scoped query can show routes owned by other members.
@@ -1083,5 +1106,18 @@ mod parse_route_ids_tests {
         assert!(parse_route_ids(Some("not-a-uuid")).is_err());
         let many = (0..=MAX_ROUTE_IDS).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>().join(",");
         assert!(parse_route_ids(Some(&many)).is_err());
+    }
+
+    #[test]
+    fn route_sort_defaults_to_newest_first() {
+        assert_eq!(parse_route_sort(None).unwrap(), RouteSort::CreatedDesc);
+        assert_eq!(parse_route_sort(Some("  ")).unwrap(), RouteSort::CreatedDesc);
+        assert_eq!(parse_route_sort(Some("link_asc")).unwrap(), RouteSort::LinkAsc);
+    }
+
+    #[test]
+    fn unknown_route_sort_is_a_validation_error() {
+        let err = parse_route_sort(Some("clicks_desc")).unwrap_err();
+        assert_eq!(err.status_code(), 400);
     }
 }

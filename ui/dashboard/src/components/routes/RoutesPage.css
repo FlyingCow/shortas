@@ -1,0 +1,807 @@
+/* Routes page: route table at /routes, rail beside route detail views,
+   and the route analytics widgets not covered by DesignSystem.css. */
+
+/* ===== ANALYTICS WIDGETS ===== */
+/* Tooltip */
+.rs-tooltip {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  box-shadow: var(--shadow-lg);
+}
+
+.rs-tooltip-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.rs-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  font-size: 0.8125rem;
+}
+
+.rs-tooltip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.rs-tooltip-name {
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.rs-tooltip-value {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Pie Legend */
+.rs-pie-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
+
+.rs-pie-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.rs-pie-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.rs-pie-legend-label {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100px;
+}
+
+/* Country List */
+.rs-country-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rs-country-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}
+
+.rs-country-rank {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rs-country-name {
+  flex: 1;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rs-country-bar-wrap {
+  flex: 1;
+  max-width: 120px;
+}
+
+.rs-country-bar {
+  height: 6px;
+  background: var(--bg-tertiary);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.rs-country-bar-fill {
+  height: 100%;
+  background: var(--color-primary);
+  border-radius: 3px;
+  transition: width var(--transition-normal);
+}
+
+.rs-country-value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 50px;
+  text-align: right;
+}
+
+.rs-country-pct {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  min-width: 40px;
+  text-align: right;
+}
+
+/* Empty State */
+.rs-empty-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 1.5rem;
+  text-align: center;
+}
+
+.rs-empty-list-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+.rs-empty-list-icon svg {
+  width: 28px;
+  height: 28px;
+  color: var(--text-muted);
+}
+
+.rs-empty-list-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 0.375rem 0;
+}
+
+.rs-empty-list-desc {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+/* ===== ROUTE TABLE (/routes) =====
+   Page header, toolbar, chart-card and unified-table come from
+   DesignSystem.css; these rules only tighten rows and keep them one line. */
+.rp-notice {
+  margin-bottom: var(--space-md);
+}
+
+.rp-search-box {
+  min-width: 280px;
+  margin-bottom: 0;
+}
+
+.rp-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.rp-error p {
+  margin: 0;
+}
+
+/* ===== ROUTE CARDS (/routes) =====
+   Each card is a shared .card (background, border, radius, shadow), sized
+   like the Workspaces cards. The list shows one card per row;
+   the grid stacks each card's parts and fits as many columns as there is room for. */
+.rp-layout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rp-cards-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.rp-cards-header .chart-title {
+  margin: 0;
+}
+
+.rp-card-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rp-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.rp-route-card {
+  display: flex;
+  /* Bootstrap's .card is a column; a list card is one row. */
+  flex-direction: row;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 1rem 1.25rem;
+  cursor: pointer;
+}
+
+.rp-route-card-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+.rp-route-card-icon img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.rp-route-card-details {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.rp-route-card-name {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.rp-route-card-link {
+  font-size: 0.9375rem;
+}
+
+.rp-route-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.rp-route-card-short {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rp-route-card-dest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.rp-route-card-clicks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 4.5rem;
+  flex-shrink: 0;
+}
+
+.rp-route-card-clicks-value {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-route-card-clicks-label {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+
+.rp-route-card-actions {
+  flex-shrink: 0;
+}
+
+/* Grid: icon, link and actions on top; short URL and destination below;
+   clicks in a footer. The details wrapper steps aside so its rows join the grid. */
+.rp-cards.rp-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+}
+
+.rp-cards-grid .rp-route-card {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "icon name actions"
+    "meta meta meta"
+    "clicks clicks clicks";
+  align-items: center;
+  column-gap: 0.875rem;
+  row-gap: 0.75rem;
+  padding: 1.25rem;
+}
+
+.rp-cards-grid .rp-route-card-details {
+  display: contents;
+}
+
+.rp-cards-grid .rp-route-card-icon { grid-area: icon; }
+.rp-cards-grid .rp-route-card-name { grid-area: name; gap: 0.5rem; }
+.rp-cards-grid .rp-route-card-actions { grid-area: actions; }
+
+.rp-cards-grid .rp-route-card-name .badge {
+  flex-shrink: 0;
+}
+
+.rp-cards-grid .rp-route-card-meta {
+  grid-area: meta;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.rp-cards-grid .rp-route-card-short {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rp-cards-grid .rp-route-card-clicks {
+  grid-area: clicks;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0.375rem;
+  min-width: 0;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--border-primary);
+}
+
+.rp-cards-footer {
+  margin-top: 1rem;
+}
+
+.rp-cards-footer:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.rp-cards-footer .rp-pagination {
+  border-top: none;
+}
+
+.rp-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.rp-route-card:hover .rp-link,
+.rp-link:focus-visible {
+  color: var(--color-primary);
+}
+
+.rp-code {
+  font-family: var(--font-family-mono);
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+
+/* Status dot: shown where there is no room for the badge (rail, narrow rows). */
+.rp-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+  padding: 0;
+}
+
+.rp-status-dot.badge-success { background: var(--color-success); }
+.rp-status-dot.badge-error { background: var(--color-error); }
+.rp-status-dot.badge-secondary { background: var(--text-muted); }
+
+.rp-clicks-pending {
+  color: var(--text-muted);
+}
+
+.rp-actions-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.rp-actions-btn:hover,
+.rp-actions-btn[aria-expanded="true"] {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.rp-actions-menu {
+  min-width: 11rem;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.rp-actions-group + .rp-actions-group {
+  border-top: 1px solid var(--border-primary);
+}
+
+.rp-actions-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: flex-start;
+}
+
+.rp-actions-item.danger {
+  color: var(--color-error);
+}
+
+.rp-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border-primary);
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.rp-pages {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.rp-page-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 0.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.rp-page-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.rp-page-btn.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.rp-page-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rp-page-gap {
+  padding: 0 0.25rem;
+}
+
+/* ===== DETAIL VIEWS WITH RAIL ===== */
+.routes-page.has-detail {
+  display: flex;
+  height: calc(100vh - var(--topbar-height));
+  height: calc(100dvh - var(--topbar-height));
+  background: var(--bg-primary);
+}
+
+.rp-rail {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-primary);
+  background: var(--bg-elevated);
+  transition: opacity var(--transition-normal);
+}
+
+.rp-rail.inert {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.rp-rail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.rp-rail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.rp-rail-back:hover {
+  color: var(--color-primary);
+}
+
+.rp-rail-search {
+  margin-bottom: 0;
+}
+
+.rp-rail-search input {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  font-size: 0.8125rem;
+}
+
+.rp-rail-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.375rem;
+}
+
+.rp-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.rp-rail-item:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.rp-rail-item.current {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.rp-rail-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-rail-empty {
+  margin: 0.75rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.rp-rail-more {
+  width: 100%;
+  margin-top: 0.375rem;
+}
+
+.rp-detail {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.rp-detail .analytics-content {
+  height: auto;
+  overflow: visible;
+}
+
+.rp-detail-notice {
+  padding: 0.75rem 1.5rem 0;
+}
+
+/* Back-to-list control: only needed when one pane is shown at a time */
+.rs-mobile-back {
+  display: none;
+}
+
+/* ===== ROUTE ANALYTICS HEADER ===== */
+.rd-header {
+  min-width: 0;
+}
+
+.rd-info {
+  min-width: 0;
+  width: 100%;
+}
+
+.rd-line {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.routes-page .rd-link {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-dest-line {
+  margin-top: 0.25rem;
+}
+
+.rd-arrow {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.routes-page .rd-dest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  font-family: var(--font-family-mono);
+  font-size: 0.8125rem;
+}
+
+.rd-icon-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.rd-icon-btn:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.rd-icon-btn.copied {
+  color: var(--color-success);
+}
+
+/* ===== NARROW VIEWPORTS: one pane at a time ===== */
+@media (max-width: 900px) {
+  .rp-rail {
+    display: none;
+  }
+
+  .routes-page.has-detail {
+    display: block;
+    height: auto;
+  }
+
+  .rp-detail {
+    overflow: visible;
+  }
+
+  .rs-mobile-back {
+    display: flex;
+    padding: 0.75rem 1rem 0;
+  }
+
+  /* The 768px rule makes every .btn full-width */
+  .rs-mobile-back .btn,
+  .rp-list .page-actions .btn,
+  .rp-error .btn {
+    width: auto;
+  }
+
+  .rp-list .toolbar-section:last-child,
+  .rp-search-box {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .rp-route-card {
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .rp-cards:not(.rp-cards-grid) .rp-route-card-short {
+    display: none;
+  }
+
+  .rp-cards:not(.rp-cards-grid) .rp-route-card-clicks {
+    min-width: 3rem;
+  }
+
+  .routes-page .analytics-header {
+    padding: 1rem;
+  }
+
+  .routes-page .route-actions-header {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+
+  .routes-page .route-actions-header .btn {
+    width: auto;
+  }
+
+  .routes-page .route-analytics-body,
+  .routes-page .route-qr-content {
+    padding: 1rem !important;
+  }
+}

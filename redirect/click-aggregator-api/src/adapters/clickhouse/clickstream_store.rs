@@ -160,6 +160,61 @@ fn escape_sql_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
+/// SQL for clicks per route over `click_stream_route_performance_mv`, most
+/// clicked first. With `route_ids`, only those routes are counted and the
+/// limit is the number of ids, so every one of them that has clicks is returned.
+fn route_performance_sql(
+    owner_id: Option<&str>,
+    workspace_id: Option<&str>,
+    route_ids: Option<&[String]>,
+    from_date: Option<&str>,
+    to_date: Option<&str>,
+    limit: Option<u32>,
+) -> String {
+    let mut conditions = Vec::new();
+    if let Some(oid) = owner_id {
+        conditions.push(format!("owner_id = '{}'", escape_sql_string(oid)));
+    }
+    if let Some(wid) = workspace_id {
+        conditions.push(format!("workspace_id = '{}'", escape_sql_string(wid)));
+    }
+    if let Some(ids) = route_ids {
+        let list = ids
+            .iter()
+            .map(|id| format!("'{}'", escape_sql_string(id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // An empty list matches nothing rather than everything.
+        conditions.push(if list.is_empty() { "0".to_string() } else { format!("route_id IN ({list})") });
+    }
+    if let Some(fd) = from_date {
+        conditions.push(format!("date >= '{}'", escape_sql_string(fd)));
+    }
+    if let Some(td) = to_date {
+        conditions.push(format!("date <= '{}'", escape_sql_string(td)));
+    }
+
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+
+    let limit_clause = match route_ids {
+        Some(ids) => ids.len().max(1) as u32,
+        None => limit.unwrap_or(50),
+    };
+
+    format!(
+        "SELECT route_id, sum(total_clicks) as total_clicks, sum(unique_visitors) as unique_visitors, \
+         sum(bot_clicks) as bot_clicks, sum(human_clicks) as human_clicks, \
+         sum(countries_reached) as countries_reached, sum(device_types) as device_types \
+         FROM click_stream_route_performance_mv {} \
+         GROUP BY route_id ORDER BY total_clicks DESC LIMIT {} FORMAT JSONEachRow",
+        where_clause, limit_clause
+    )
+}
+
 /// ClickHouse implementation of ClickStreamStore
 #[derive(Clone)]
 pub struct ClickHouseClickStreamStore {
@@ -649,39 +704,10 @@ impl ClickStreamStore for ClickHouseClickStreamStore {
         Ok(stats)
     }
 
-    async fn get_route_performance(&self, owner_id: Option<&str>, workspace_id: Option<&str>, from_date: Option<&str>, to_date: Option<&str>, limit: Option<u32>) -> Result<Vec<crate::dto::clickstream_dto::RoutePerformanceDto>> {
+    async fn get_route_performance(&self, owner_id: Option<&str>, workspace_id: Option<&str>, route_ids: Option<&[String]>, from_date: Option<&str>, to_date: Option<&str>, limit: Option<u32>) -> Result<Vec<crate::dto::clickstream_dto::RoutePerformanceDto>> {
         use crate::dto::clickstream_dto::RoutePerformanceDto;
 
-        let mut conditions = Vec::new();
-        if let Some(oid) = owner_id {
-            conditions.push(format!("owner_id = '{}'", escape_sql_string(oid)));
-        }
-        if let Some(wid) = workspace_id {
-            conditions.push(format!("workspace_id = '{}'", escape_sql_string(wid)));
-        }
-        if let Some(fd) = from_date {
-            conditions.push(format!("date >= '{}'", escape_sql_string(fd)));
-        }
-        if let Some(td) = to_date {
-            conditions.push(format!("date <= '{}'", escape_sql_string(td)));
-        }
-
-        let where_clause = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conditions.join(" AND "))
-        };
-
-        let limit_clause = limit.unwrap_or(50);
-
-        let sql = format!(
-            "SELECT route_id, sum(total_clicks) as total_clicks, sum(unique_visitors) as unique_visitors, \
-             sum(bot_clicks) as bot_clicks, sum(human_clicks) as human_clicks, \
-             sum(countries_reached) as countries_reached, sum(device_types) as device_types \
-             FROM click_stream_route_performance_mv {} \
-             GROUP BY route_id ORDER BY total_clicks DESC LIMIT {} FORMAT JSONEachRow",
-            where_clause, limit_clause
-        );
+        let sql = route_performance_sql(owner_id, workspace_id, route_ids, from_date, to_date, limit);
 
         let response = self.http_client
             .get(&self.url)
@@ -832,6 +858,32 @@ mod tests {
     use crate::model::clickstream::ClickStreamQuery;
 
     // --- pure helpers (no HTTP) ---
+
+    #[test]
+    fn route_performance_sql_filters_by_escaped_route_ids() {
+        let ids = vec!["r1".to_string(), "r'2".to_string()];
+        let sql = route_performance_sql(None, Some("ws-1"), Some(&ids), Some("2026-12-01"), None, Some(5));
+        assert!(sql.contains("workspace_id = 'ws-1'"), "{sql}");
+        assert!(sql.contains("route_id IN ('r1', 'r\\'2')"), "{sql}");
+        assert!(sql.contains("date >= '2026-12-01'"), "{sql}");
+        assert!(sql.contains("LIMIT 2 "), "the limit is the number of ids: {sql}");
+    }
+
+    #[test]
+    fn route_performance_sql_with_no_ids_matches_nothing() {
+        let sql = route_performance_sql(None, Some("ws-1"), Some(&[]), None, None, None);
+        assert!(sql.contains("AND 0 "), "{sql}");
+        assert!(sql.contains("LIMIT 1 "), "{sql}");
+    }
+
+    #[test]
+    fn route_performance_sql_without_ids_keeps_its_limit() {
+        let sql = route_performance_sql(None, Some("ws-1"), None, None, None, None);
+        assert!(!sql.contains("route_id IN"), "{sql}");
+        assert!(sql.contains("LIMIT 50 "), "{sql}");
+        let sql = route_performance_sql(None, None, None, None, None, Some(7));
+        assert!(sql.contains("LIMIT 7 "), "{sql}");
+    }
 
     #[test]
     fn test_escape_sql_string_escapes_quotes_and_backslashes() {

@@ -172,6 +172,32 @@ describe('apiService (real network path)', () => {
     expect(result.pagination.totalPages).toBe(2);
   });
 
+  it('routes.list forwards the sort order', async () => {
+    mock.onGet('/routes').reply((config) => {
+      expect(config.params).toEqual({ page: 1, pageSize: 50, sort: 'link_asc', status: 'Blocked' });
+      return [200, { data: [], pagination: { page: 1, pageSize: 50, totalCount: 0, totalPages: 0 } }];
+    });
+    await api.apiService.routes.list({ page: 1, pageSize: 50, sort: 'link_asc', status: 'Blocked' });
+  });
+
+  it('clickstream.getRouteClicks asks for the given routes and keys clicks by route id', async () => {
+    const from = new Date('2026-12-01T00:00:00Z');
+    const to = new Date('2026-12-08T00:00:00Z');
+    mock.onGet('/clickstream/workspaces/ws-1/top-routes').reply((config) => {
+      expect(config.params).toEqual({ routeIds: 'r1,r2', from: from.toISOString(), to: to.toISOString() });
+      return [200, [{ route_id: 'r1', link: 'a', clicks: 42 }]];
+    });
+
+    const counts = await api.apiService.clickstream.getRouteClicks('ws-1', ['r1', 'r2'], from, to);
+    expect(counts).toEqual({ r1: 42 });
+  });
+
+  it('clickstream.getRouteClicks makes no request for no routes', async () => {
+    const counts = await api.apiService.clickstream.getRouteClicks('ws-1', [], new Date(), new Date());
+    expect(counts).toEqual({});
+    expect(mock.history.get).toHaveLength(0);
+  });
+
   it('routes.create POSTs the route body and returns the created route', async () => {
     mock.onPost('/routes').reply((config) => {
       expect(JSON.parse(config.data)).toEqual({ switch: 'main', link: 'abc' });

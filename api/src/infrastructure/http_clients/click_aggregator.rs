@@ -5,6 +5,7 @@ use reqwest::Client;
 use salvo::oapi::ToSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use uuid::Uuid;
 
 use crate::settings::ClickAggregatorSettings;
 
@@ -473,6 +474,7 @@ impl ClickAggregatorClient {
         &self,
         owner_id: Option<&str>,
         workspace_id: Option<&str>,
+        route_ids: Option<&[Uuid]>,
         from_date: Option<NaiveDate>,
         to_date: Option<NaiveDate>,
         limit: Option<u32>,
@@ -485,6 +487,10 @@ impl ClickAggregatorClient {
         }
         if let Some(id) = workspace_id {
             params.push(format!("workspace_id={}", id));
+        }
+        if let Some(ids) = route_ids {
+            let list: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+            params.push(format!("route_ids={}", list.join(",")));
         }
         if let Some(d) = from_date {
             params.push(format!("from_date={}", d.format("%Y-%m-%d")));
@@ -829,9 +835,12 @@ impl ClickAggregatorClient {
     }
 
     /// Get top routes for workspace (legacy method).
+    /// With `route_ids`, returns clicks for those routes only; routes without
+    /// clicks in the period are absent.
     pub async fn get_workspace_top_routes(
         &self,
         workspace_id: &str,
+        route_ids: Option<&[Uuid]>,
         from: Option<DateTime<Utc>>,
         to: Option<DateTime<Utc>>,
         limit: Option<i32>,
@@ -840,7 +849,7 @@ impl ClickAggregatorClient {
         let to_date = to.map(|dt| dt.date_naive());
 
         let performance = self
-            .get_route_performance(None, Some(workspace_id), from_date, to_date, limit.map(|l| l as u32))
+            .get_route_performance(None, Some(workspace_id), route_ids, from_date, to_date, limit.map(|l| l as u32))
             .await?;
 
         Ok(performance
@@ -1018,7 +1027,7 @@ mod tests {
 
         let client = test_client(server.uri());
         let top_routes = client
-            .get_workspace_top_routes("ws-1", None, None, None)
+            .get_workspace_top_routes("ws-1", None, None, None, None)
             .await
             .unwrap();
 
@@ -1026,6 +1035,27 @@ mod tests {
         assert_eq!(top_routes[0].route_id, "r1");
         assert_eq!(top_routes[0].link, "abc123");
         assert_eq!(top_routes[0].clicks, 42);
+    }
+
+    #[tokio::test]
+    async fn test_get_workspace_top_routes_sends_route_ids() {
+        let server = MockServer::start().await;
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        Mock::given(method("GET"))
+            .and(path("/v1/stats/route-performance"))
+            .and(query_param("workspace_id", "ws-1"))
+            .and(query_param("route_ids", format!("{a},{b}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Vec::<RoutePerformance>::new()))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = test_client(server.uri());
+        let top_routes = client
+            .get_workspace_top_routes("ws-1", Some(&[a, b]), None, None, None)
+            .await
+            .unwrap();
+        assert!(top_routes.is_empty());
     }
 
     #[tokio::test]
