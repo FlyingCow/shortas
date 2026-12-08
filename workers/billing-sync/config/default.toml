@@ -1,0 +1,10 @@
+# billing-sync reads only `database` and `billing`. Billing stays off (and the
+# worker exits at once) unless billing.polar has an access token; production
+# sets it through APP__BILLING__POLAR__* environment variables.
+[database]
+host = "localhost"
+port = 5432
+username = "postgres"
+password = "postgres"
+database = "shortas"
+max_connections = 2

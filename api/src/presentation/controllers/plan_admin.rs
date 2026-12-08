@@ -205,6 +205,19 @@ pub async fn get_user_plan(req: &mut Request, depot: &mut Depot, res: &mut Respo
         let summary = s.entitlements.summary(&user).await?;
         let mut body = serde_json::to_value(summary).map_err(|e| ApiError::internal(e.to_string()))?;
         body["grants"] = serde_json::to_value(grants).map_err(|e| ApiError::internal(e.to_string()))?;
+        // A subscriber's plan is set by their subscription and an admin's
+        // change lasts only until the next subscription event.
+        let managed = match &s.billing {
+            Some(billing) => billing.has_subscription(&user).await?,
+            None => false,
+        };
+        body["managedByBilling"] = Value::Bool(managed);
+        if managed {
+            body["billingNote"] = Value::String(
+                "Plan is managed by billing: the next subscription event replaces a plan set here. Use a grant for a lasting override."
+                    .into(),
+            );
+        }
         Ok(body)
     }
     .await;
@@ -330,6 +343,51 @@ mod tests {
             .send(&service)
             .await;
         assert_eq!(res.status_code, Some(StatusCode::CREATED));
+    }
+
+    async fn admin_plan_view(user: &str, subscribed_user: &str) -> Value {
+        use super::super::plans::tests::{billing_services, Inject};
+        use crate::domain::entities::Subscription;
+        let subscription = Subscription {
+            user_id: subscribed_user.into(),
+            customer_id: "cus".into(),
+            subscription_id: "s1".into(),
+            product_id: "prod_pro".into(),
+            status: "active".into(),
+            current_period_end: None,
+            cancel_at_period_end: false,
+        };
+        let services = billing_services(Some(subscription), Default::default()).await;
+        let service = Service::new(
+            Router::with_path("api/v1").hoop(Inject { user: profile("admin", true), services }).push(super::plan_admin_controller()),
+        );
+        let mut res = TestClient::get(format!("{BASE}/users/{user}/plan")).send(&service).await;
+        assert_eq!(res.status_code, Some(StatusCode::OK));
+        res.take_json().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn admin_view_flags_a_plan_managed_by_billing() {
+        let body = admin_plan_view("u", "u").await;
+        assert_eq!(body["managedByBilling"], true);
+        assert!(body["billingNote"].as_str().unwrap().contains("grant"));
+
+        let body = admin_plan_view("u", "someone-else").await;
+        assert_eq!(body["managedByBilling"], false);
+        assert!(body.get("billingNote").is_none());
+    }
+
+    #[tokio::test]
+    async fn admin_view_without_billing_is_not_managed() {
+        let mut plans = MockPlanRepository::new();
+        plans.expect_user_plan().returning(|_| Ok(Some(crate::domain::traits::UserPlan { plan: pro_plan(), grants: vec![] })));
+        plans.expect_domain_usage().returning(|_| Ok(Default::default()));
+        plans.expect_workspace_usage().returning(|_| Ok(Default::default()));
+        plans.expect_route_usage().returning(|_| Ok(Default::default()));
+        let service = router(profile("admin", true), plans, MockWorkspaceRepository::new());
+        let mut res = TestClient::get(format!("{BASE}/users/u/plan")).send(&service).await;
+        let body: Value = res.take_json().await.unwrap();
+        assert_eq!(body["managedByBilling"], false);
     }
 
     #[tokio::test]

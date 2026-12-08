@@ -61,6 +61,9 @@ jobs:
           - service: notification-worker
             dockerfile: workers/notification-worker/Dockerfile
             context: .
+          - service: billing-sync
+            dockerfile: workers/billing-sync/Dockerfile
+            context: .
           - service: dashboard
             dockerfile: ui/dashboard/Dockerfile
             context: ui/dashboard

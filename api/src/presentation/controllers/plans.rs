@@ -5,7 +5,7 @@ use std::sync::Arc;
 use salvo::prelude::*;
 use uuid::Uuid;
 
-use crate::application::services::{CoverageSignal, EntitlementService, PlanEnforcementService};
+use crate::application::services::{BillingService, BillingSummary, CoverageSignal, EntitlementService, PlanEnforcementService, PlanSummary};
 use crate::domain::entities::{ApiError, Result};
 use crate::domain::traits::{PlanRepository, SuspendableKind};
 use crate::presentation::middleware::{render_error, render_success, UserExt};
@@ -19,12 +19,19 @@ pub struct PlanServices {
     pub entitlements: Arc<EntitlementService>,
     pub plans: Arc<dyn PlanRepository>,
     pub enforcement: Arc<PlanEnforcementService>,
+    /// Paid plans; `None` when billing is not configured.
+    pub billing: Option<Arc<BillingService>>,
 }
 
 impl PlanServices {
     pub fn new(plans: Arc<dyn PlanRepository>, entitlements: Arc<EntitlementService>, coverage: CoverageSignal) -> Self {
         let enforcement = Arc::new(PlanEnforcementService::new(plans.clone(), entitlements.clone(), coverage));
-        Self { entitlements, plans, enforcement }
+        Self { entitlements, plans, enforcement, billing: None }
+    }
+
+    pub fn with_billing(mut self, billing: Option<Arc<BillingService>>) -> Self {
+        self.billing = billing;
+        self
     }
 }
 
@@ -123,13 +130,13 @@ pub async fn swap_member(req: &mut Request, depot: &mut Depot, res: &mut Respons
     render_swap(res, result);
 }
 
-pub(super) fn services(depot: &Depot) -> Result<&PlanServices> {
+pub(crate) fn services(depot: &Depot) -> Result<&PlanServices> {
     depot
         .obtain::<PlanServices>()
         .map_err(|_| ApiError::internal("Plan services not found in depot"))
 }
 
-pub(super) fn caller(depot: &Depot) -> Result<String> {
+pub(crate) fn caller(depot: &Depot) -> Result<String> {
     depot.user_id().map_err(|e| ApiError::unauthorized(e.to_string()))
 }
 
@@ -138,19 +145,40 @@ pub(super) fn uuid_param(req: &Request, name: &str, entity: &str) -> Result<Uuid
         .ok_or_else(|| ApiError::validation(format!("Invalid {entity} ID")))
 }
 
-pub(super) fn respond<T: serde::Serialize + Send>(res: &mut Response, result: Result<T>) {
+pub(crate) fn respond<T: serde::Serialize + Send>(res: &mut Response, result: Result<T>) {
     match result {
         Ok(body) => render_success(res, body),
         Err(e) => render_error(res, e),
     }
 }
 
-/// The caller's plan, entitlements after grants, and usage.
+/// The caller's plan with its billing state.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyPlan {
+    #[serde(flatten)]
+    pub summary: PlanSummary,
+    pub billing: BillingSummary,
+}
+
+/// The caller's plan, entitlements after grants, usage, and billing state.
+/// With `?sync=1` the caller's subscription is first re-read from the billing
+/// provider (used after returning from checkout); at most every few seconds.
 #[endpoint(operation_id = "get_my_plan", summary = "Get my plan", tags("Plans"))]
-pub async fn get_my_plan(depot: &mut Depot, res: &mut Response) {
+pub async fn get_my_plan(req: &mut Request, depot: &mut Depot, res: &mut Response) {
     let result = async {
         let user = caller(depot)?;
-        services(depot)?.entitlements.summary(&user).await
+        let s = services(depot)?;
+        let billing = match &s.billing {
+            Some(billing) => {
+                if req.query::<String>("sync").as_deref() == Some("1") {
+                    billing.sync_on_request(&user).await;
+                }
+                billing.summary(&user).await?
+            }
+            None => BillingSummary::disabled(),
+        };
+        Ok(MyPlan { summary: s.entitlements.summary(&user).await?, billing })
     }
     .await;
     respond(res, result);
@@ -262,6 +290,93 @@ pub(crate) mod tests {
         assert_eq!(body["clickUsage"]["used"], 7_200);
         let resets: chrono::DateTime<Utc> = body["clickUsage"]["resetsAt"].as_str().unwrap().parse().unwrap();
         assert!(resets > Utc::now() && resets.format("%d %H:%M").to_string() == "01 00:00", "next month, UTC");
+    }
+
+    #[tokio::test]
+    async fn my_plan_without_billing_says_so() {
+        let service = router(profile("u", false), plans_mock(), MockWorkspaceRepository::new());
+        let mut res = TestClient::get("http://localhost/api/v1/user/plan?sync=1").send(&service).await;
+        let body: Value = res.take_json().await.unwrap();
+        assert_eq!(body["billing"], serde_json::json!({ "enabled": false, "purchasable": [], "subscription": null }));
+        assert_eq!(body["plan"]["key"], "pro", "the plan view is unchanged");
+    }
+
+    /// Plan services with billing on, for user `u`'s stored `subscription`,
+    /// whose provider counts syncs.
+    pub(crate) async fn billing_services(
+        subscription: Option<crate::domain::entities::Subscription>,
+        syncs: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> PlanServices {
+        use crate::application::services::BillingService;
+        use crate::domain::traits::{MockBillingProvider, MockSubscriptionRepository};
+        let mut plans = plans_mock();
+        plans.expect_list().returning(|| Ok(vec![pro_plan()]));
+        let plans: Arc<dyn PlanRepository> = Arc::new(plans);
+        let mut provider = MockBillingProvider::new();
+        provider.expect_list_subscriptions().returning(move |_| {
+            syncs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![])
+        });
+        let mut subs = MockSubscriptionRepository::new();
+        subs.expect_get().returning(move |user| Ok(subscription.clone().filter(|s| s.user_id == user)));
+        let billing = BillingService::new(
+            Arc::new(provider),
+            Arc::new(subs),
+            plans.clone(),
+            [("pro".to_string(), "prod_pro".to_string())].into(),
+        )
+        .await
+        .unwrap();
+        let mut clicks = crate::domain::traits::MockClickCounter::new();
+        clicks.expect_clicks_between().returning(|_, _, _| Ok(0));
+        let entitlements = Arc::new(
+            EntitlementService::new(plans.clone(), Arc::new(MockWorkspaceRepository::new())).with_clicks(Arc::new(clicks)),
+        );
+        PlanServices::new(plans, entitlements, CoverageSignal::default()).with_billing(Some(Arc::new(billing)))
+    }
+
+    async fn billing_router(subscription: Option<crate::domain::entities::Subscription>, syncs: Arc<std::sync::atomic::AtomicUsize>) -> Service {
+        let services = billing_services(subscription, syncs).await;
+        Service::new(Router::with_path("api/v1").hoop(Inject { user: profile("u", false), services }).push(plans_controller()))
+    }
+
+    #[tokio::test]
+    async fn my_plan_with_billing_shows_the_subscription() {
+        let syncs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ends = Utc::now() + chrono::Duration::days(10);
+        let sub = crate::domain::entities::Subscription {
+            user_id: "u".into(),
+            customer_id: "cus".into(),
+            subscription_id: "s1".into(),
+            product_id: "prod_pro".into(),
+            status: "active".into(),
+            current_period_end: Some(ends),
+            cancel_at_period_end: true,
+        };
+        let service = billing_router(Some(sub), syncs.clone()).await;
+        let mut res = TestClient::get("http://localhost/api/v1/user/plan").send(&service).await;
+        assert_eq!(res.status_code, Some(StatusCode::OK));
+        let body: Value = res.take_json().await.unwrap();
+        let billing = &body["billing"];
+        assert_eq!(billing["enabled"], true);
+        assert_eq!(billing["purchasable"], serde_json::json!(["pro"]));
+        assert_eq!(billing["subscription"]["status"], "active");
+        assert_eq!(billing["subscription"]["planKey"], "pro");
+        assert_eq!(billing["subscription"]["cancelAtPeriodEnd"], true);
+        assert_eq!(billing["subscription"]["givesAccess"], true);
+        assert!(billing["subscription"]["currentPeriodEnd"].is_string());
+        assert_eq!(syncs.load(std::sync::atomic::Ordering::SeqCst), 0, "no sync without ?sync=1");
+    }
+
+    #[tokio::test]
+    async fn my_plan_sync_reads_polar_at_most_once_in_a_burst() {
+        let syncs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let service = billing_router(None, syncs.clone()).await;
+        for _ in 0..3 {
+            let res = TestClient::get("http://localhost/api/v1/user/plan?sync=1").send(&service).await;
+            assert_eq!(res.status_code, Some(StatusCode::OK));
+        }
+        assert_eq!(syncs.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     fn router_for(user: &str) -> Service {

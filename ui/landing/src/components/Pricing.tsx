@@ -60,7 +60,7 @@ export const PRICING_OPTIONS: PricingOption[] = [
       included('MCP server for AI assistants'),
     ],
     popular: true,
-    note: 'Start on Free and upgrade from the dashboard.',
+    note: 'Billed monthly through Polar. Cancel anytime from the dashboard.',
   },
   {
     id: 'dedicated',
@@ -81,6 +81,8 @@ const SALES_SUBJECT = 'Shortas Dedicated instance';
 
 const Pricing: React.FC = () => {
   const dashboardUrl = getDashboardUrl();
+  // Signs the visitor in (or up), then sends them to checkout for Pro.
+  const buyProUrl = `${dashboardUrl.replace(/\/+$/, '')}/?upgrade=pro`;
   const salesEmail = getSalesEmail();
   const salesHref = `mailto:${salesEmail}?subject=${encodeURIComponent(SALES_SUBJECT)}`;
 
@@ -89,7 +91,7 @@ const Pricing: React.FC = () => {
       case 'free':
         return <a href={dashboardUrl} className="btn btn-secondary">Get started</a>;
       case 'pro':
-        return <a href={dashboardUrl} className="btn btn-primary">Start free</a>;
+        return <a href={buyProUrl} className="btn btn-primary">Get Pro</a>;
       case 'dedicated':
         return <a href={salesHref} className="btn btn-secondary">Contact sales</a>;
     }

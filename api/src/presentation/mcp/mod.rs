@@ -266,7 +266,7 @@ mod tests {
     #[tokio::test]
     async fn rest_401_has_no_challenge() {
         let jwt = crate::settings::JwtSettings::default();
-        let service = Service::new(crate::presentation::controllers::api_routes(jwt, settings(true)));
+        let service = Service::new(crate::presentation::controllers::api_routes(jwt, settings(true), false));
         let res = TestClient::get("http://localhost/api/v1/routes").send(&service).await;
         assert_eq!(res.status_code, Some(StatusCode::UNAUTHORIZED));
         assert!(res.headers().get(header::WWW_AUTHENTICATE).is_none());

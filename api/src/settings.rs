@@ -37,6 +37,67 @@ pub struct Settings {
     pub email: EmailSettings,
     #[serde(default)]
     pub mcp: McpSettings,
+    #[serde(default)]
+    pub billing: BillingSettings,
+}
+
+/// Paid plans. Billing is off unless `billing.polar` is configured; with it
+/// off there is no checkout, portal or webhook, and only admins set plans.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BillingSettings {
+    #[serde(default)]
+    pub polar: Option<PolarSettings>,
+}
+
+impl BillingSettings {
+    pub fn enabled(&self) -> bool {
+        self.polar.is_some()
+    }
+
+    /// Deployments configured through the environment pass unset values as
+    /// empty strings: billing counts as configured only with an access token,
+    /// and an empty product id links no plan.
+    pub fn normalize(&mut self) {
+        if self.polar.as_ref().is_some_and(|p| p.access_token.trim().is_empty()) {
+            self.polar = None;
+        }
+        if let Some(polar) = &mut self.polar {
+            polar.products.retain(|_, product| !product.trim().is_empty());
+        }
+    }
+}
+
+/// Polar (merchant of record) settings. Secrets come from the environment:
+/// `APP__BILLING__POLAR__ACCESS_TOKEN`, `APP__BILLING__POLAR__WEBHOOK_SECRET`.
+#[derive(Clone, Deserialize)]
+pub struct PolarSettings {
+    /// `https://api.polar.sh`, or `https://sandbox-api.polar.sh` for the sandbox.
+    #[serde(default = "default_polar_api_url")]
+    pub api_url: String,
+    pub access_token: String,
+    pub webhook_secret: String,
+    /// Where Polar sends the user after paying; may contain `{CHECKOUT_ID}`.
+    pub success_url: String,
+    /// Plan key -> Polar product id. Only plans listed here can be bought.
+    #[serde(default)]
+    pub products: std::collections::BTreeMap<String, String>,
+}
+
+// Keep the secrets out of logs.
+impl std::fmt::Debug for PolarSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PolarSettings")
+            .field("api_url", &self.api_url)
+            .field("access_token", &"<redacted>")
+            .field("webhook_secret", &"<redacted>")
+            .field("success_url", &self.success_url)
+            .field("products", &self.products)
+            .finish()
+    }
+}
+
+fn default_polar_api_url() -> String {
+    "https://api.polar.sh".to_string()
 }
 
 /// Remote MCP server (`/mcp`) settings.
@@ -410,6 +471,14 @@ impl Settings {
     /// 3. `{config_path}/local.toml` - Local overrides, not in git (optional)
     /// 4. Environment variables with `APP__` prefix (e.g., `APP__SERVER__PORT=8080`)
     pub fn new(run_mode: Option<&str>, config_path: Option<&str>) -> Result<Self, ConfigError> {
+        let settings = Self::load_unvalidated(run_mode, config_path)?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    /// Load settings without the API's checks, for a worker that reads only
+    /// some sections and checks those itself.
+    pub fn load_unvalidated(run_mode: Option<&str>, config_path: Option<&str>) -> Result<Self, ConfigError> {
         let run_mode = run_mode.unwrap_or(DEV_RUN_MODE);
         let path = config_path.unwrap_or("./config");
 
@@ -428,13 +497,14 @@ impl Settings {
             .add_source(Environment::with_prefix("APP").separator("__"))
             .build()?;
 
-        let settings: Self = s.try_deserialize()?;
-        settings.validate()?;
+        let mut settings: Self = s.try_deserialize()?;
+        settings.billing.normalize();
         Ok(settings)
     }
 
-    /// Reject settings the service cannot run with.
+    /// Reject settings the API cannot run with.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.validate_billing()?;
         if self.mcp.enabled {
             let ok = url::Url::parse(&self.mcp.resource_url)
                 .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
@@ -448,6 +518,26 @@ impl Settings {
             return Err(ConfigError::Message(
                 "domain_verifier.txt_secret is required (set APP__DOMAIN_VERIFIER__TXT_SECRET)".into(),
             ));
+        }
+        Ok(())
+    }
+
+    /// Reject an incomplete `billing.polar` section.
+    pub fn validate_billing(&self) -> Result<(), ConfigError> {
+        if let Some(polar) = &self.billing.polar {
+            let required = [
+                ("access_token", &polar.access_token),
+                ("webhook_secret", &polar.webhook_secret),
+                ("success_url", &polar.success_url),
+                ("api_url", &polar.api_url),
+            ];
+            for (name, value) in required {
+                if value.trim().is_empty() {
+                    return Err(ConfigError::Message(format!(
+                        "billing.polar.{name} is required when billing.polar is configured"
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -475,6 +565,7 @@ impl Default for Settings {
             shared_domains: SharedDomainsSettings::default(),
             email: EmailSettings::default(),
             mcp: McpSettings::default(),
+            billing: BillingSettings::default(),
         }
     }
 }
@@ -528,6 +619,75 @@ mod tests {
         let mut settings = Settings::default();
         settings.domain_verifier.txt_secret = "secret".into();
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn billing_is_off_without_polar() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config");
+        let settings = Settings::new(Some("development"), Some(path)).expect("development config loads");
+        assert!(settings.billing.polar.is_none());
+        assert!(!settings.billing.enabled());
+    }
+
+    #[test]
+    fn billing_parses_a_full_polar_section() {
+        let toml = r#"
+            [billing.polar]
+            api_url = "https://sandbox-api.polar.sh"
+            access_token = "polar_oat_test"
+            webhook_secret = "whsec"
+            success_url = "https://app.example.com/settings?checkout={CHECKOUT_ID}"
+            [billing.polar.products]
+            pro = "11111111-1111-1111-1111-111111111111"
+        "#;
+        let settings: Settings = Config::builder()
+            .add_source(File::from_str(toml, config::FileFormat::Toml))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        let polar = settings.billing.polar.as_ref().unwrap();
+        assert!(settings.billing.enabled());
+        assert_eq!(polar.api_url, "https://sandbox-api.polar.sh");
+        assert_eq!(polar.products.get("pro").unwrap(), "11111111-1111-1111-1111-111111111111");
+        assert!(!format!("{polar:?}").contains("polar_oat_test"));
+    }
+
+    #[test]
+    fn billing_from_empty_env_values_is_off() {
+        let empty = |token: &str| {
+            let toml = format!(
+                "[billing.polar]\naccess_token = \"{token}\"\nwebhook_secret = \"\"\nsuccess_url = \"\"\n[billing.polar.products]\npro = \"\"\n"
+            );
+            let mut settings: Settings = Config::builder()
+                .add_source(File::from_str(&toml, config::FileFormat::Toml))
+                .build()
+                .unwrap()
+                .try_deserialize()
+                .unwrap();
+            settings.billing.normalize();
+            settings
+        };
+        assert!(!empty("").billing.enabled(), "no token: billing off, nothing to validate");
+        assert!(empty("").validate_billing().is_ok());
+        let partial = empty("polar_oat_x");
+        assert!(partial.billing.enabled());
+        assert!(partial.validate_billing().is_err(), "a token without the rest is an error");
+        assert!(partial.billing.polar.unwrap().products.is_empty(), "an empty product id links nothing");
+    }
+
+    #[test]
+    fn billing_rejects_blank_secrets() {
+        let mut settings = Settings::default();
+        settings.domain_verifier.txt_secret = "x".into();
+        settings.billing.polar = Some(PolarSettings {
+            api_url: default_polar_api_url(),
+            access_token: "t".into(),
+            webhook_secret: " ".into(),
+            success_url: "https://app.example.com/settings".into(),
+            products: Default::default(),
+        });
+        assert!(settings.validate().unwrap_err().to_string().contains("webhook_secret"));
     }
 
     #[test]

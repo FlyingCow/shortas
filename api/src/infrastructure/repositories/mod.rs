@@ -10,6 +10,7 @@ pub(crate) mod plan_limits;
 pub mod plan_repo;
 mod route_coverage;
 pub mod route_repo;
+pub mod subscription_repo;
 pub mod user_repo;
 pub mod workspace_repo;
 
@@ -21,5 +22,6 @@ pub use notification_repo::*;
 pub use outbox_repo::*;
 pub use plan_repo::*;
 pub use route_repo::*;
+pub use subscription_repo::*;
 pub use user_repo::*;
 pub use workspace_repo::*;

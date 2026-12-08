@@ -33,15 +33,19 @@ The Free and Pro options SHALL show the limits of the Free and Pro plans the hos
 - **THEN** it shows 9 EUR per month, 5,000 links, 500,000 clicks per month, 10 custom domains, 10 workspaces and 20 workspace members, with conversions and the MCP server included
 
 ### Requirement: Free and Pro lead to the dashboard
-The calls to action of the Free and Pro options SHALL link to the configured dashboard URL. Pro's call to action SHALL say "Start free", because a visitor cannot buy Pro on their own. The pricing section SHALL NOT offer checkout or take payment details.
+The calls to action of the Free and Pro options SHALL link to the configured dashboard URL. Pro's call to action SHALL say "Get Pro" and SHALL link to the dashboard with an upgrade intent for Pro, so that the visitor is taken to checkout after signing in. The landing page SHALL NOT take payment details itself.
 
 #### Scenario: Free call to action
 - **WHEN** a visitor clicks Free's call to action
 - **THEN** they go to the dashboard URL
 
 #### Scenario: Pro call to action
-- **WHEN** a visitor clicks Pro's "Start free" call to action
-- **THEN** they go to the dashboard URL
+- **WHEN** a visitor clicks Pro's "Get Pro" call to action
+- **THEN** they go to the dashboard URL with an upgrade intent for Pro
+
+#### Scenario: No payment form on the landing page
+- **WHEN** a visitor reads the pricing section
+- **THEN** no field for card or payment details is shown on the landing page
 
 ### Requirement: Dedicated instance by contacting sales
 The Dedicated option SHALL describe a single-tenant managed instance with custom pricing. It SHALL NOT claim any feature the product does not have. Its call to action SHALL be "Contact sales" and SHALL open an email to the configured sales address.

@@ -47,6 +47,14 @@ x-rust-logging: &rust-logging
   RUST_LOG: warn
   APP_RUN_MODE: production
 
+x-polar-billing: &polar-billing
+  # Paid plans through Polar. Billing stays off while POLAR_ACCESS_TOKEN is empty.
+  APP__BILLING__POLAR__API_URL: ${POLAR_API_URL:-https://api.polar.sh}
+  APP__BILLING__POLAR__ACCESS_TOKEN: ${POLAR_ACCESS_TOKEN:-}
+  APP__BILLING__POLAR__WEBHOOK_SECRET: ${POLAR_WEBHOOK_SECRET:-}
+  APP__BILLING__POLAR__SUCCESS_URL: https://${DASHBOARD_HOSTNAME}/settings?checkout={CHECKOUT_ID}
+  APP__BILLING__POLAR__PRODUCTS__PRO: ${POLAR_PRO_PRODUCT_ID:-}
+
 services:
   # --- Data layer ---
 
@@ -599,6 +607,7 @@ services:
       APP__EMAIL__SMTP_PASSWORD: ${SMTP_PASSWORD}
       APP__EMAIL__FROM_ADDRESS: ${EMAIL_FROM_ADDRESS}
       APP__EMAIL__DASHBOARD_BASE_URL: https://${DASHBOARD_HOSTNAME}
+      <<: *polar-billing
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 30s
@@ -610,6 +619,26 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+    networks:
+      - shortas-net
+
+  billing-sync:
+    image: ${IMAGE_REGISTRY}/billing-sync:${IMAGE_TAG}
+    container_name: shortas-billing-sync
+    # Exits successfully when billing is off; only restart it after a crash.
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: [*rust-logging, *polar-billing]
+      RUST_LOG: info
+      APP__DATABASE__HOST: postgres
+      APP__DATABASE__PORT: 5432
+      APP__DATABASE__USERNAME: ${API_DB_USER}
+      APP__DATABASE__PASSWORD: ${API_DB_PASSWORD}
+      APP__DATABASE__DATABASE: ${API_DB_NAME}
+      APP__DATABASE__MAX_CONNECTIONS: 2
     networks:
       - shortas-net
 

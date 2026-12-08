@@ -13,6 +13,7 @@ pub mod notification_event;
 pub mod outbox;
 pub mod plan;
 pub mod route;
+pub mod subscription;
 pub mod user;
 
 // Re-export condition types
@@ -38,6 +39,7 @@ pub use route::{
 // Re-export outbox, plan and user types
 pub use outbox::*;
 pub use plan::*;
+pub use subscription::*;
 pub use user::*;
 
 // Re-export invitation and notification types

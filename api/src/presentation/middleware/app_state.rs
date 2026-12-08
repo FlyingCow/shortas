@@ -6,20 +6,20 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::application::services::{
-    ConversionService, ConversionStatsService, CoverageSignal, CoverageSync, EntitlementService,
+    BillingService, ConversionService, ConversionStatsService, CoverageSignal, CoverageSync, EntitlementService,
     PlanEnforcementService, RouteService,
 };
 use crate::domain::traits::{
     CertificateRepository, ClickCounter, ConversionRepository, DomainRepository, InvitationRepository, NotificationRepository,
-    OutboxRepository, PlanRepository, RouteRepository, UserRepository, WorkspaceRepository,
+    OutboxRepository, PlanRepository, RouteRepository, SubscriptionRepository, UserRepository, WorkspaceRepository,
 };
 use crate::infrastructure::{
     email::{build_email_sender, EmailSender},
-    http_clients::{ClickAggregatorClient, ClickRouterClient, DomainVerifierClient, RouteVerifierClient},
+    http_clients::{ClickAggregatorClient, ClickRouterClient, DomainVerifierClient, PolarClient, RouteVerifierClient},
     repositories::{
         PgCertificateRepository, PgConversionRepository, PgDomainRepository, PgInvitationRepository,
         PgNotificationRepository, PgOutboxRepository, PgPlanRepository, PgRouteRepository,
-        PgUserRepository, PgWorkspaceRepository,
+        PgSubscriptionRepository, PgUserRepository, PgWorkspaceRepository,
     },
     search::ElasticsearchService,
     storage::MinioService,
@@ -30,6 +30,9 @@ use crate::settings::Settings;
 /// Application state containing all services and repositories.
 #[derive(Clone)]
 pub struct AppState {
+    /// Paid plans; `None` when billing is not configured.
+    pub billing: Option<Arc<BillingService>>,
+    pub subscription_repo: Arc<dyn SubscriptionRepository>,
     pub route_repo: Arc<dyn RouteRepository>,
     pub domain_repo: Arc<dyn DomainRepository>,
     pub workspace_repo: Arc<dyn WorkspaceRepository>,
@@ -72,6 +75,7 @@ pub struct Repositories {
     pub notification: Arc<dyn NotificationRepository>,
     pub plan: Arc<dyn PlanRepository>,
     pub conversion: Arc<dyn ConversionRepository>,
+    pub subscription: Arc<dyn SubscriptionRepository>,
 }
 
 impl Repositories {
@@ -88,6 +92,7 @@ impl Repositories {
             notification: Arc::new(PgNotificationRepository::new(pool.clone())),
             plan: Arc::new(PgPlanRepository::new(pool.clone())),
             conversion: Arc::new(PgConversionRepository::new(pool.clone())),
+            subscription: Arc::new(PgSubscriptionRepository::new(pool.clone())),
         }
     }
 }
@@ -118,6 +123,7 @@ impl AppState {
             notification: notification_repo,
             plan: plan_repo,
             conversion: conversion_repo,
+            subscription: subscription_repo,
         } = repos;
 
         // Create HTTP clients
@@ -168,7 +174,21 @@ impl AppState {
             coverage_signal.clone(),
         ));
 
+        let billing = match &settings.billing.polar {
+            Some(polar) => {
+                let provider = Arc::new(PolarClient::new(polar)?);
+                let service =
+                    BillingService::new(provider, subscription_repo.clone(), plan_repo.clone(), polar.products.clone())
+                        .await?
+                        .with_webhook_secret(polar.webhook_secret.clone());
+                Some(Arc::new(service))
+            }
+            None => None,
+        };
+
         Ok(Self {
+            billing,
+            subscription_repo,
             route_repo,
             domain_repo,
             workspace_repo,
@@ -204,6 +224,7 @@ impl AppState {
             entitlements: self.entitlement_service.clone(),
             plans: self.plan_repo.clone(),
             enforcement: self.plan_enforcement.clone(),
+            billing: self.billing.clone(),
         }
     }
 }

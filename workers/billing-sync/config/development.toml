@@ -1,0 +1,14 @@
+[database]
+host = "shortas-api-postgres"
+port = 5432
+username = "shortas_user"
+password = "shortas_password"
+database = "shortas_dev_db"
+max_connections = 2
+
+# Polar sandbox; set the secrets in config/local.toml or the environment.
+# [billing.polar]
+# api_url = "https://sandbox-api.polar.sh"
+# success_url = "http://localhost:3000/settings?checkout={CHECKOUT_ID}"
+# [billing.polar.products]
+# pro = "<sandbox Pro product id>"

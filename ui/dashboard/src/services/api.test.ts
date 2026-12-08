@@ -182,6 +182,38 @@ describe('apiService (real network path)', () => {
     expect(result.id).toBe('r1');
   });
 
+  it('plans.mine asks for a sync only when told to', async () => {
+    const seen: unknown[] = [];
+    mock.onGet('/user/plan').reply((config) => {
+      seen.push(config.params);
+      return [200, { plan: { key: 'free' }, billing: { enabled: true, purchasable: ['pro'], subscription: null } }];
+    });
+
+    const plan = await api.apiService.plans.mine();
+    await api.apiService.plans.mine({ sync: true });
+    expect(plan.billing?.purchasable).toEqual(['pro']);
+    expect(seen).toEqual([undefined, { sync: 1 }]);
+  });
+
+  it('billing.checkout posts the plan and returns the checkout URL', async () => {
+    mock.onPost('/billing/checkout').reply((config) => {
+      expect(JSON.parse(config.data)).toEqual({ plan: 'pro' });
+      return [200, { url: 'https://polar.test/checkout' }];
+    });
+    await expect(api.apiService.billing.checkout('pro')).resolves.toBe('https://polar.test/checkout');
+  });
+
+  it('billing.checkout rejects with the response on a conflict', async () => {
+    mock.onPost('/billing/checkout').reply(409, { code: 'CONFLICT', message: 'already subscribed' });
+    const err: any = await api.apiService.billing.checkout('pro').catch((e) => e);
+    expect(err.response.status).toBe(409);
+  });
+
+  it('billing.portal returns the portal URL', async () => {
+    mock.onPost('/billing/portal').reply(200, { url: 'https://polar.test/portal' });
+    await expect(api.apiService.billing.portal()).resolves.toBe('https://polar.test/portal');
+  });
+
   it('routes.list propagates a server error', async () => {
     mock.onGet('/routes').reply(500, { message: 'db down' });
     await expect(api.apiService.routes.list()).rejects.toBeDefined();
