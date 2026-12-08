@@ -16,7 +16,7 @@ const Conversions: React.FC = () => {
 
   if (!workspace) {
     return loading ? (
-      <LoadingSpinner message="Loading workspace..." />
+      <div className="container"><LoadingSpinner message="Loading workspace..." /></div>
     ) : (
       <div className="empty-state">
         <div className="empty-state-title">No workspace</div>

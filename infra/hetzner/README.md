@@ -100,7 +100,7 @@ Each reader continues from the position its consumer committed before, and topic
 - Cert Bot uses the Let's Encrypt **staging** directory. Once issuance works, set `CERTBOT__ACME__DIRECTORY_URL` on the `cert-bot` container (or change `workers/cert-bot/config/production.toml` and rebuild).
 - Configure real SMTP or SES credentials (`EMAIL_*`, `SMTP_*` in `.env.app`).
 
-`keycloak-realm-setup` runs on the platform node at every start. It points the dashboard's redirect URIs at `DASHBOARD_HOSTNAME`, deletes the dev `testuser` and sets up sign-in for MCP clients (see below). Check its logs if login fails.
+`keycloak-realm-setup` runs on the platform node at every start. It points the dashboard's redirect URIs at `DASHBOARD_HOSTNAME`, deletes the dev `testuser`, sets up sign-in for MCP clients (see below), and switches the admin console of both the master realm and the Shortas realm to the Shortas admin theme. The same script makes the account console's user menu show the email instead of the first and last name (`infra/custom/keycloak/theme-setup.sh`). Check its logs if login fails.
 
 ## Remote MCP server
 

@@ -5,7 +5,6 @@ import {
   Monitor,
   Shield,
   KeyRound,
-  Users,
   ExternalLink,
 } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
@@ -77,88 +76,83 @@ const Settings: React.FC = () => {
   return (
     <>
       <style>{securityStyles}</style>
-      <div className="container" style={{ maxWidth: '720px' }}>
-        <PlanCard />
-
-        {/* Appearance */}
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h3 className="card-title">
-              <Monitor size={20} />
-              Appearance
-            </h3>
-            <p className="card-subtitle">Customize your dashboard appearance</p>
+      <div className="container">
+        <div className="page-narrow">
+          <div className="page-header">
+            <div className="page-title-section">
+              <h1 className="page-title">Settings</h1>
+              <p className="page-subtitle">Manage your plan, appearance and account security</p>
+            </div>
           </div>
-          <div className="card-body">
-            <div className="form-group">
-              <label className="form-label">Theme</label>
-              <div className="theme-selector">
-                <div className="theme-options">
-                  <button
-                    className={`theme-option ${theme === 'light' ? 'active' : ''}`}
-                    onClick={() => setTheme('light')}
-                  >
-                    <Sun size={20} />
-                    <span>Light</span>
-                  </button>
-                  <button
-                    className={`theme-option ${theme === 'dark' ? 'active' : ''}`}
-                    onClick={() => setTheme('dark')}
-                  >
-                    <Moon size={20} />
-                    <span>Dark</span>
-                  </button>
+
+          <PlanCard />
+
+          {/* Appearance */}
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div className="card-header">
+              <h3 className="card-title">
+                <Monitor size={20} />
+                Appearance
+              </h3>
+              <p className="card-subtitle">Customize your dashboard appearance</p>
+            </div>
+            <div className="card-body">
+              <div className="form-group">
+                <label className="form-label">Theme</label>
+                <div className="theme-selector">
+                  <div className="theme-options">
+                    <button
+                      className={`theme-option ${theme === 'light' ? 'active' : ''}`}
+                      onClick={() => setTheme('light')}
+                    >
+                      <Sun size={20} />
+                      <span>Light</span>
+                    </button>
+                    <button
+                      className={`theme-option ${theme === 'dark' ? 'active' : ''}`}
+                      onClick={() => setTheme('dark')}
+                    >
+                      <Moon size={20} />
+                      <span>Dark</span>
+                    </button>
+                  </div>
+                  <p className="text-sm text-muted">
+                    Current theme: <strong>{theme === 'light' ? 'Light' : 'Dark'}</strong>
+                  </p>
                 </div>
-                <p className="text-sm text-muted">
-                  Current theme: <strong>{theme === 'light' ? 'Light' : 'Dark'}</strong>
-                </p>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Security */}
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              <Shield size={20} />
-              Security
-            </h3>
-            <p className="card-subtitle">Manage your password and linked accounts</p>
-          </div>
-          <div className="card-body">
-            <div className="sec-links">
-              <a
-                href={`${getAccountUrl()}/#/security/signingin`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sec-link"
-              >
-                <div className="sec-link-icon">
-                  <KeyRound size={18} />
-                </div>
-                <div className="sec-link-text">
-                  <div className="sec-link-title">Change Password</div>
-                  <div className="sec-link-desc">Update your account password</div>
-                </div>
-                <ExternalLink size={14} className="sec-link-arrow" />
-              </a>
-
-              <a
-                href={`${getAccountUrl()}/#/security/linked-accounts`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sec-link"
-              >
-                <div className="sec-link-icon">
-                  <Users size={18} />
-                </div>
-                <div className="sec-link-text">
-                  <div className="sec-link-title">Social Logins</div>
-                  <div className="sec-link-desc">Manage linked social accounts (Google, GitHub, etc.)</div>
-                </div>
-                <ExternalLink size={14} className="sec-link-arrow" />
-              </a>
+          {/* Security */}
+          <div className="card">
+            <div className="card-header">
+              <h3 className="card-title">
+                <Shield size={20} />
+                Security
+              </h3>
+              <p className="card-subtitle">Manage your password and two-factor authentication</p>
+            </div>
+            <div className="card-body">
+              <div className="sec-links">
+                <a
+                  // The account console (keycloak.v3) routes by path; its "Signing in"
+                  // page holds both the password and the authenticator app.
+                  href={`${getAccountUrl()}/account-security/signing-in`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="sec-link"
+                >
+                  <div className="sec-link-icon">
+                    <KeyRound size={18} />
+                  </div>
+                  <div className="sec-link-text">
+                    <div className="sec-link-title">Change Password</div>
+                    <div className="sec-link-desc">Change your password or set up two-factor authentication</div>
+                  </div>
+                  <ExternalLink size={14} className="sec-link-arrow" />
+                </a>
+              </div>
             </div>
           </div>
         </div>

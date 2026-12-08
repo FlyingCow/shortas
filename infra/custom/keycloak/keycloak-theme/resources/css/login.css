@@ -225,6 +225,9 @@ body {
 .shortas-login-form-desc {
   text-align: center;
   margin-bottom: 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 .shortas-login-form-desc p {
@@ -252,7 +255,7 @@ body {
 .shortas-alert-warning {
   background: #fffbeb;
   border-color: #fed7aa;
-  color: var(--color-warning);
+  color: #b45309; /* amber-700: readable on the amber-50 background */
 }
 
 .shortas-alert-info {
@@ -508,9 +511,35 @@ label {
   margin-bottom: 0.25rem;
 }
 
+/* Required-field marker. Base user-profile and password fields render
+   <label>…</label><span class="required">*</span> inside a label wrapper;
+   with labels as blocks the marker fell onto its own line. Lay the
+   wrapper out as a row instead. Selected via "label + .required" on
+   purpose: Keycloak also puts the "required" class on per-field error
+   messages, which must keep their own line. */
+div:has(> label + .required) {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+div:has(> label + .required) > label {
+  margin-bottom: 0;
+}
+
+label + .required {
+  color: var(--color-error);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
 .pf-c-form-control,
 .kcTextareaClass {
   width: 100%;
+  line-height: 1.5;
   padding: 0.5rem 1rem;
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-md);
@@ -520,6 +549,14 @@ label {
   background: var(--bg-primary);
   box-shadow: var(--shadow-sm);
   transition: all var(--transition-fast);
+}
+
+/* One height for every single-line input, matching the 40px buttons, so
+   inputs beside a show-password button line up with plain ones. */
+input.pf-c-form-control,
+select.pf-c-form-control,
+.shortas-form-input {
+  height: 40px;
 }
 
 .pf-c-form-control:hover {
@@ -533,8 +570,25 @@ label {
   box-shadow: 0 0 0 3px var(--color-primary-light);
 }
 
-.pf-c-form-control[aria-invalid="true"] {
+.pf-c-form-control[aria-invalid="true"],
+.pf-c-form-control.is-invalid {
   border-color: var(--color-error);
+}
+
+/* Busy state for <input type="submit"> buttons (base pages), which can't
+   hold the spinner element login.js puts into <button>s. */
+input.pf-c-button.shortas-btn-loading {
+  padding-left: 2.5rem;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='white' stroke-opacity='0.3' stroke-width='2'/%3E%3Cpath d='M8 2a6 6 0 0 1 6 6' fill='none' stroke='white' stroke-width='2'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 8 8' to='360 8 8' dur='0.6s' repeatCount='indefinite'/%3E%3C/path%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 1rem center;
+  background-size: 16px 16px;
+}
+
+.pf-c-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .pf-c-input-group {
@@ -600,6 +654,33 @@ label {
   min-width: 40px;
   padding: 0.5rem;
   flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.pf-c-button.pf-m-control:hover {
+  color: var(--text-primary);
+}
+
+/* Show/hide-password icons. The base theme uses Font Awesome classes
+   (fa-eye / fa-eye-slash, swapped by Keycloak's passwordVisibility.js),
+   but our template doesn't load Font Awesome, so draw the icons as
+   masked SVGs on those same classes. */
+.pf-c-button i.fa-eye,
+.pf-c-button i.fa-eye-slash {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  -webkit-mask: var(--shortas-icon) center / contain no-repeat;
+  mask: var(--shortas-icon) center / contain no-repeat;
+}
+
+.pf-c-button i.fa-eye {
+  --shortas-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+}
+
+.pf-c-button i.fa-eye-slash {
+  --shortas-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.9 4.2A9.6 9.6 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A16.6 16.6 0 0 0 2 12s3.5 8 10 8a9.3 9.3 0 0 0 5.4-1.6'/%3E%3Cpath d='M14.1 14.1a3 3 0 1 1-4.2-4.2'/%3E%3Cline x1='2' y1='2' x2='22' y2='22'/%3E%3C/svg%3E");
 }
 
 #kc-form-buttons {
@@ -672,7 +753,7 @@ label {
 .alert-warning.pf-c-alert {
   background: #fffbeb;
   border-color: #fed7aa;
-  color: var(--color-warning);
+  color: #b45309; /* amber-700: readable on the amber-50 background */
 }
 
 .alert-error.pf-c-alert,
@@ -688,10 +769,248 @@ label {
   color: var(--color-info);
 }
 
-#kc-content p.instruction,
+p.instruction,
 #kc-info-message p,
 #kc-error-message p {
   font-size: 0.875rem;
-  color: var(--text-muted);
+  line-height: 1.5;
+  color: var(--text-secondary);
   text-align: center;
+  margin-bottom: 1rem;
+}
+
+#kc-info-message a,
+#kc-error-message a {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+#kc-info-message a:hover,
+#kc-error-message a:hover {
+  text-decoration: underline;
+}
+
+/* The login form's info section sits after the form; give it room. */
+form + .shortas-login-form-desc {
+  margin-top: 1.25rem;
+  margin-bottom: 0;
+}
+
+/* ── Two-factor setup (login-config-totp.ftl) ──────────────────────
+   Base markup: <ol id="kc-totp-settings"> steps, an app <ul>, the QR
+   <img> (or, in manual mode, the secret key and a policy <ul>), then the
+   code/device-name form. Styled in place, without overriding the FTL. */
+#kc-totp-settings {
+  list-style: none;
+  counter-reset: totp-step;
+  margin-bottom: 1.5rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+#kc-totp-settings > li {
+  position: relative;
+  counter-increment: totp-step;
+  padding: 0 0 1.25rem 2.25rem;
+}
+
+#kc-totp-settings > li::before {
+  content: counter(totp-step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--color-primary-light);
+  color: var(--color-primary-hover);
+  font-size: 0.75rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Connector line between step numbers. */
+#kc-totp-settings > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  top: 1.75rem;
+  bottom: 0.25rem;
+  width: 1px;
+  background: var(--border-primary);
+}
+
+#kc-totp-settings > li:last-child {
+  padding-bottom: 0;
+}
+
+#kc-totp-settings p {
+  line-height: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+#kc-totp-settings > li > p:last-child {
+  margin-bottom: 0;
+}
+
+#kc-totp-settings a {
+  font-weight: 500;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+#kc-totp-settings a:hover {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+}
+
+/* Supported authenticator apps, as chips. */
+#kc-totp-supported-apps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+#kc-totp-supported-apps li {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+#kc-totp-secret-qr-code {
+  display: block;
+  width: 176px;
+  height: 176px;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-xl);
+  background: #ffffff;
+  image-rendering: pixelated;
+}
+
+/* The template follows the QR image with a <br/>. */
+#kc-totp-secret-qr-code + br {
+  display: none;
+}
+
+/* Manual mode: the secret key and the policy list. */
+#kc-totp-secret-key {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  word-break: break-all;
+  user-select: all;
+}
+
+#kc-totp-settings ul:not(#kc-totp-supported-apps) {
+  list-style: none;
+  display: grid;
+  gap: 0.125rem;
+  margin-bottom: 0.5rem;
+  color: var(--text-tertiary);
+}
+
+/* "Sign out from other devices" (password-commons.ftl). */
+#kc-form-options .checkbox,
+.pf-c-form__group .checkbox {
+  text-align: left;
+}
+
+/* Secondary actions next to Submit (e.g. Cancel on app-initiated actions). */
+#kc-form-buttons > * {
+  flex: 1 1 0;
+}
+
+.pf-c-button.btn-default,
+.pf-c-button.pf-m-secondary,
+.pf-c-button.pf-m-link {
+  background: var(--bg-primary);
+  border-color: var(--border-secondary);
+  color: var(--text-primary);
+}
+
+.pf-c-button.btn-default:hover,
+.pf-c-button.pf-m-secondary:hover,
+.pf-c-button.pf-m-link:hover {
+  background: var(--bg-tertiary);
+}
+
+/* ── Two-factor sign-in (login-otp.ftl) ────────────────────────────
+   With more than one authenticator, base renders a radio per device
+   followed by a pf-c-tile <label>. Show them as selectable rows. */
+.pf-c-tile__input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pf-c-tile {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.pf-c-tile:hover {
+  border-color: var(--color-primary);
+}
+
+.pf-c-tile__input:checked + .pf-c-tile {
+  border-color: var(--color-primary);
+  background: rgba(59, 130, 246, 0.06);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.pf-c-tile__input:focus-visible + .pf-c-tile {
+  box-shadow: 0 0 0 3px var(--color-primary-light);
+}
+
+.pf-c-tile__header {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.pf-c-tile__icon {
+  display: flex;
+  color: var(--text-muted);
+}
+
+.pf-c-tile__input:checked + .pf-c-tile .pf-c-tile__icon {
+  color: var(--color-primary);
+}
+
+.pf-c-tile__icon i.fa-mobile {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='2' width='14' height='20' rx='2'/%3E%3Cline x1='12' y1='18' x2='12.01' y2='18'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='2' width='14' height='20' rx='2'/%3E%3Cline x1='12' y1='18' x2='12.01' y2='18'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.pf-c-tile__title {
+  font-size: 0.875rem;
+  color: var(--text-primary);
 }

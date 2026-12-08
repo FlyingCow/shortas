@@ -838,8 +838,9 @@ const Workspaces: React.FC = () => {
   const { refreshEntitlements } = useWorkspace();
 
   const loadWorkspaces = useCallback(async () => {
+    // `loading` starts true and covers the first load only: reloads after
+    // an edit keep the list on screen instead of flashing the page spinner.
     try {
-      setLoading(true);
       setError(null);
       const data = await apiService.workspaces.list();
       setWorkspaces(data);
@@ -1001,7 +1002,7 @@ const Workspaces: React.FC = () => {
     );
   };
 
-  if (loading) return <LoadingSpinner message="Loading workspaces..." />;
+  if (loading) return <div className="container"><LoadingSpinner message="Loading workspaces..." /></div>;
 
   return (
     <>

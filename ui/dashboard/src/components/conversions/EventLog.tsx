@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiService, ConversionDto, ConversionLogItem } from '../../services/api';
 import LoadingSpinner from '../LoadingSpinner';
+import RefreshButton from '../RefreshButton';
 
 const PAGE = 50;
 
@@ -85,8 +86,10 @@ const EventLog: React.FC<{ conversion: ConversionDto }> = ({ conversion }) => {
 
   return (
     <div>
-      <div className="cv-actions" style={{ marginBottom: '0.75rem' }}>
-        <button className="btn btn-sm btn-secondary" disabled={busy} onClick={() => load(0)}>Refresh</button>
+      <div className="toolbar">
+        <div className="toolbar-section">
+          <RefreshButton onClick={() => load(0)} loading={busy} label="Refresh events" />
+        </div>
       </div>
       {error && <div className="alert alert-error">Failed to load events.</div>}
       {!items && !error && <LoadingSpinner message="Loading events..." />}
@@ -97,7 +100,7 @@ const EventLog: React.FC<{ conversion: ConversionDto }> = ({ conversion }) => {
         </div>
       )}
       {!!items?.length && (
-        <div className="table-container">
+        <div className={`table-container${busy ? ' content-refreshing' : ''}`} aria-busy={busy}>
           <div className="table-wrapper">
             <table className="unified-table">
               <thead>

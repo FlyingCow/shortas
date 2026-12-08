@@ -35,6 +35,7 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import { getRouteImagesBaseUrl } from '../config/runtimeEnv';
 import { getCountryDisplayName } from '../utils/countries';
 import LoadingSpinner from './LoadingSpinner';
+import RefreshButton from './RefreshButton';
 import Dropdown from './Dropdown';
 import WorldMap from './WorldMap';
 import RouteConversions from './conversions/RouteConversions';
@@ -198,34 +199,6 @@ const routeStatsStyles = `
   color: var(--text-muted);
   min-width: 40px;
   text-align: right;
-}
-
-/* Refreshing indicator */
-.rs-refreshing {
-  position: fixed;
-  top: 70px;
-  right: 20px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-primary);
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-lg);
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  box-shadow: var(--shadow-lg);
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-/* Spin animation */
-@keyframes rs-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.rs-icon-spin {
-  animation: rs-spin 1s linear infinite;
 }
 
 /* ===== REDESIGNED SIDEBAR STYLES ===== */
@@ -1346,7 +1319,7 @@ const RoutesWithSidebar: React.FC = () => {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
-              {searchLoading ? <RefreshCw size={16} className="rs-icon-spin" /> : <Search size={16} />}
+              {searchLoading ? <RefreshCw size={16} className="icon-spin" /> : <Search size={16} />}
             </div>
 
             <div className="rs-filter-row">
@@ -1655,14 +1628,11 @@ const RoutesWithSidebar: React.FC = () => {
                     ))}
                   </div>
 
-                  <button
-                    className="btn btn-outline btn-sm"
+                  <RefreshButton
                     onClick={() => selectedRoute && fetchAnalytics(selectedRoute)}
-                    disabled={analyticsLoading}
-                    title="Refresh analytics"
-                  >
-                    <RefreshCw size={14} className={analyticsLoading ? 'rs-icon-spin' : ''} />
-                  </button>
+                    loading={analyticsLoading}
+                    label="Refresh analytics"
+                  />
                 </div>
               </div>
             </div>
@@ -1673,19 +1643,9 @@ const RoutesWithSidebar: React.FC = () => {
                 <AnalyticsPausedPanel pause={analyticsPaused} />
               </div>
             ) : analyticsLoading && !analytics ? (
-              <div className="welcome-content">
-                <LoadingSpinner />
-                <p>Loading analytics...</p>
-              </div>
+              <LoadingSpinner message="Loading analytics..." />
             ) : analytics ? (
-              <div className="route-analytics-body">
-                {/* Refreshing indicator */}
-                {analyticsLoading && (
-                  <div className="rs-refreshing">
-                    <RefreshCw size={14} className="rs-icon-spin" />
-                    Updating...
-                  </div>
-                )}
+              <div className={`route-analytics-body${analyticsLoading ? ' content-refreshing' : ''}`} aria-busy={analyticsLoading}>
 
                 {/* Stats Cards - same style as dashboard */}
                 <div className="stats-grid">

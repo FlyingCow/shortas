@@ -3,6 +3,7 @@
   "enabled": true,
   "loginTheme": "shortas",
   "accountTheme": "shortas",
+  "adminTheme": "shortas",
   "sslRequired": "none",
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,

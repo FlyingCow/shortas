@@ -149,7 +149,7 @@ const ConversionEditor: React.FC<ConversionPageProps> = ({ workspaceId }) => {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading conversion..." />;
+  if (loading) return <div className="container"><LoadingSpinner message="Loading conversion..." /></div>;
   if (loadError) return <div className="container"><div className="alert alert-error">{loadError}</div></div>;
   if (existing?.status === 'Archived') {
     return <div className="container"><div className="alert alert-info">An archived conversion cannot be changed.</div></div>;

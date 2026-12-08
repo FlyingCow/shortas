@@ -209,9 +209,12 @@
   --cva-series-2: #e76624;
 }
 
-.cva-loading {
-  opacity: 0.6;
-  transition: opacity var(--transition-fast);
+/* The figures under the toolbar; dimmed with .content-refreshing on reload. */
+.cva-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
 }
 
 .cva-toolbar {

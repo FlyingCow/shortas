@@ -18,6 +18,7 @@ import { apiService, ClickStreamEvent } from '../services/api';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import Dropdown from './Dropdown';
 import LoadingSpinner from './LoadingSpinner';
+import RefreshButton from './RefreshButton';
 import { useAnalyticsPaused } from '../hooks/useAnalyticsPaused';
 import { AnalyticsPausedPanel } from './plans/PlanHints';
 import './DesignSystem.css';
@@ -141,6 +142,9 @@ const Clickstream: React.FC = () => {
   const [events, setEvents] = useState<ClickEvent[]>([]);
   const [filteredEvents, setFilteredEvents] = useState<ClickEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  // Once data is on screen, a reload keeps it there (dimmed) instead of
+  // swapping the page for the full-page spinner.
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLive, setIsLive] = useState(true);
   const analyticsPaused = useAnalyticsPaused();
@@ -244,6 +248,7 @@ const Clickstream: React.FC = () => {
 
       setEvents(eventList.map(mapToClickEvent));
       updateStats(rawStats);
+      setLoaded(true);
     } catch (err) {
       setError('Failed to load clickstream data');
       console.error('Error fetching clickstream data:', err);
@@ -401,8 +406,8 @@ const Clickstream: React.FC = () => {
     );
   }
 
-  if (loading) {
-    return <LoadingSpinner />;
+  if (loading && !loaded) {
+    return <div className="container"><LoadingSpinner message="Loading clickstream..." /></div>;
   }
 
   if (error) {
@@ -450,13 +455,65 @@ const Clickstream: React.FC = () => {
               {isLive ? <Pause size={14} /> : <Play size={14} />}
               {isLive ? 'Pause' : 'Resume'}
             </button>
-            <button className="btn btn-outline btn-sm" onClick={fetchInitialData}>
-              <RotateCcw size={14} />
-              Refresh
-            </button>
           </div>
         </div>
 
+        {/* Toolbar */}
+        <div className="toolbar">
+          <div className="toolbar-section">
+            <div className="range-group">
+              {dateRanges.map((r) => (
+                <button
+                  key={r.value}
+                  className={`range-btn ${dateRange === r.value ? 'active' : ''}`}
+                  onClick={() => setDateRange(r.value)}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <RefreshButton onClick={fetchInitialData} loading={loading} label="Refresh clickstream" />
+
+            <Dropdown
+              value={filters.device}
+              onChange={(v) => setFilters(prev => ({ ...prev, device: v }))}
+              options={[
+                { value: 'all', label: 'All Devices' },
+                { value: 'desktop', label: 'Desktop' },
+                { value: 'mobile', label: 'Mobile' },
+                { value: 'tablet', label: 'Tablet' },
+              ]}
+            />
+          </div>
+
+          <div className="toolbar-section">
+            <div className="search-box" style={{ minWidth: 240, marginBottom: 0 }}>
+              <Search size={16} />
+              <input
+                type="text"
+                placeholder="Search routes, URLs, locations..."
+                value={filters.search}
+                onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
+              />
+              {filters.search && (
+                <button
+                  className="cs-clear-btn"
+                  onClick={() => setFilters(prev => ({ ...prev, search: '' }))}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button className="btn btn-outline btn-sm" onClick={clearFilters}>
+                Clear Filters
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className={loading ? 'content-refreshing' : undefined} aria-busy={loading}>
         {/* Stats Grid */}
         <div className="stats-grid">
           <div className="stats-card">
@@ -497,60 +554,6 @@ const Clickstream: React.FC = () => {
               <div className="stats-value">{filteredEvents.length.toLocaleString()}</div>
               <div className="stats-label">Showing</div>
             </div>
-          </div>
-        </div>
-
-        {/* Toolbar */}
-        <div className="toolbar">
-          <div className="toolbar-section">
-            <div className="range-group">
-              {dateRanges.map((r) => (
-                <button
-                  key={r.value}
-                  className={`range-btn ${dateRange === r.value ? 'active' : ''}`}
-                  onClick={() => setDateRange(r.value)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-
-            <Dropdown
-              value={filters.device}
-              onChange={(v) => setFilters(prev => ({ ...prev, device: v }))}
-              options={[
-                { value: 'all', label: 'All Devices' },
-                { value: 'desktop', label: 'Desktop' },
-                { value: 'mobile', label: 'Mobile' },
-                { value: 'tablet', label: 'Tablet' },
-              ]}
-            />
-          </div>
-
-          <div className="toolbar-section">
-            <div className="search-box" style={{ minWidth: 240, marginBottom: 0 }}>
-              <Search size={16} />
-              <input
-                type="text"
-                placeholder="Search routes, URLs, locations..."
-                value={filters.search}
-                onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
-              />
-              {filters.search && (
-                <button
-                  className="cs-clear-btn"
-                  onClick={() => setFilters(prev => ({ ...prev, search: '' }))}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-
-            {hasActiveFilters && (
-              <button className="btn btn-outline btn-sm" onClick={clearFilters}>
-                Clear Filters
-              </button>
-            )}
           </div>
         </div>
 
@@ -655,6 +658,7 @@ const Clickstream: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
         </div>
       </div>
     </>

@@ -375,7 +375,9 @@ body {
 /* ===== LAYOUT COMPONENTS ===== */
 .container {
   max-width: 1400px;
-  margin: 0 auto;
+  /* Left-aligned: page content starts next to the sidebar at every width;
+     on wide screens the spare space stays on the right. */
+  margin: 0;
   padding: var(--space-lg) var(--space-md) var(--space-xl);
 }
 
@@ -1320,10 +1322,13 @@ body {
 
 .form-control {
   width: 100%;
-  padding: var(--space-sm) var(--space-md);
+  /* Same metrics as the route form's .rf-input: one text-control size
+     across the dashboard. */
+  padding: var(--space-sm) 0.75rem;
   border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   font-size: var(--font-size-sm);
+  line-height: 1.5;
   color: var(--text-primary);
   background: var(--bg-elevated);
   transition: all var(--transition-fast);
@@ -1339,6 +1344,15 @@ body {
 
 .form-control:hover:not(:focus) {
   border-color: var(--border-primary);
+}
+
+/* Default-size single-line controls share one height, matching the block
+   dropdown trigger, so controls side by side in a form grid line up. */
+input.form-control:not(.form-control-sm),
+input.rf-input,
+select.rf-select,
+.app-select.app-select-block .app-select-trigger {
+  height: 2.5rem;
 }
 
 /* ===== UNIFIED CONTROLS ===== */
@@ -2867,6 +2881,26 @@ body {
   100% { transform: rotate(360deg); }
 }
 
+/* Reloading a page that already shows data: the data stays, dimmed, and the
+   RefreshButton's icon spins. No floating badge, no page-replacing spinner. */
+.content-refreshing {
+  opacity: 0.6;
+  transition: opacity var(--transition-fast);
+}
+
+/* RefreshButton: square icon button, as tall as the .range-group next to it.
+   Two classes, so it beats .btn's min-width and the phone rule that makes
+   every .btn full width. */
+.btn.btn-refresh {
+  width: 2.5rem;
+  height: 2.5rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .loading-overlay {
   position: absolute;
   top: 0;
@@ -4301,8 +4335,10 @@ body {
   font-size: 0.875rem;
 }
 
-.form-group input,
-.form-group select {
+/* Legacy look for bare inputs inside .form-group. Inputs that use the
+   shared .form-control class keep its size instead. */
+.form-group input:not(.form-control),
+.form-group select:not(.form-control) {
   padding: 0.75rem;
   border: 1px solid var(--border-primary);
   border-radius: 0;
@@ -4312,8 +4348,8 @@ body {
   transition: all var(--transition-normal);
 }
 
-.form-group input:focus,
-.form-group select:focus {
+.form-group input:not(.form-control):focus,
+.form-group select:not(.form-control):focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px var(--color-primary-alpha);
@@ -4905,20 +4941,6 @@ body.nav-drawer-open {
   box-shadow: var(--shadow-sm);
 }
 
-.dashboard-refreshing {
-  position: fixed;
-  top: 4.5rem;
-  right: 1.5rem;
-  background: var(--color-primary);
-  color: white;
-  padding: 0.375rem 0.875rem;
-  border-radius: 6px;
-  font-size: 0.75rem;
-  font-weight: 500;
-  z-index: 100;
-  box-shadow: var(--shadow-md);
-  animation: fadeIn 0.2s ease;
-}
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(-4px); }
@@ -5436,4 +5458,12 @@ body.nav-drawer-open {
   .plan-billing-actions .btn {
     flex: 1 1 100%;
   }
+}
+
+/* ===== NARROW PAGES =====
+   Pages whose content reads best in a narrow column (AI assistants,
+   Settings). Sits inside a plain .container so its left edge lines up with
+   every other page's content; the extra width stays on the right. */
+.page-narrow {
+  max-width: 820px;
 }
