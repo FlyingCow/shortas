@@ -290,6 +290,7 @@ pub async fn get_browser_stats(
     parameters(
         ("owner_id" = Option<String>, Query, description = "Filter by owner ID"),
         ("workspace_id" = Option<String>, Query, description = "Filter by workspace ID"),
+        ("route_ids" = Option<String>, Query, description = "Only these routes: comma-separated route IDs. Every one with clicks is returned; limit is ignored"),
         ("from_date" = Option<String>, Query, description = "Start date (YYYY-MM-DD)"),
         ("to_date" = Option<String>, Query, description = "End date (YYYY-MM-DD)"),
         ("limit" = Option<u32>, Query, description = "Maximum number of results (default: 50)")
@@ -317,6 +318,9 @@ pub async fn get_route_performance(
 
     let owner_id = req.query::<String>("owner_id");
     let workspace_id = req.query::<String>("workspace_id");
+    let route_ids: Option<Vec<String>> = req.query::<String>("route_ids").map(|raw| {
+        raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+    });
     let from_date = req.query::<String>("from_date");
     let to_date = req.query::<String>("to_date");
     let limit = req.query::<u32>("limit");
@@ -324,6 +328,7 @@ pub async fn get_route_performance(
     match app_state.clickstream_store.get_route_performance(
         owner_id.as_deref(),
         workspace_id.as_deref(),
+        route_ids.as_deref(),
         from_date.as_deref(),
         to_date.as_deref(),
         limit

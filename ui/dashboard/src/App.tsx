@@ -13,7 +13,7 @@ import { WorkspaceProvider } from './contexts/WorkspaceContext';
 import { peekUpgradeIntent } from './utils/upgradeIntent';
 import UpgradeIntent from './components/plans/UpgradeIntent';
 import Dashboard from './components/DashboardUnified';
-import RoutesPage from './components/RoutesWithSidebar';
+import RoutesPage from './components/routes/RoutesPage';
 import Domains from './components/Domains';
 import Workspaces from './components/Workspaces';
 import Settings from './components/SettingsUnified';

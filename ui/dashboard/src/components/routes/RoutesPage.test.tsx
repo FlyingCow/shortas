@@ -1,0 +1,744 @@
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import RoutesPage, { LAYOUT_STORAGE_KEY, parseRoutesPath, routePath } from './RoutesPage';
+import { apiService } from '../../services/api';
+
+jest.mock('../../services/api', () => ({
+  apiService: {
+    routes: {
+      list: jest.fn(),
+      get: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
+      unblock: jest.fn(),
+      search: jest.fn(),
+    },
+    domains: {
+      list: jest.fn(),
+      listShared: jest.fn(),
+    },
+    plans: {
+      swapRoute: jest.fn(),
+    },
+    // The route's conversions section has tests of its own.
+    conversions: {
+      routeSummary: () => Promise.resolve([]),
+    },
+    clickstream: {
+      getRouteClicks: jest.fn(),
+      getDailyStats: jest.fn(),
+      getGeographicStats: jest.fn(),
+      getDeviceStats: jest.fn(),
+      getBrowserStats: jest.fn(),
+      getTrafficTypeStats: jest.fn(),
+    },
+  },
+}));
+
+const mockShowConfirm = jest.fn();
+const mockShowToast = jest.fn();
+jest.mock('../../contexts/AlertContext', () => ({
+  useAlert: () => ({ showToast: mockShowToast, showConfirm: mockShowConfirm }),
+}));
+
+let mockWorkspaceState: any = { workspaces: [], currentWorkspaceId: 'ws1' };
+jest.mock('../../contexts/WorkspaceContext', () => ({
+  useWorkspace: () => mockWorkspaceState,
+}));
+
+jest.mock('../../config/runtimeEnv', () => ({
+  getRouteImagesBaseUrl: () => 'http://images.test',
+}));
+
+jest.mock('../RouteForm', () => ({
+  __esModule: true,
+  default: ({ route, onSave, onCancel }: any) => (
+    <div data-testid="route-form" data-route-id={route?.id ?? ''}>
+      <button onClick={() => onSave({ link: 'saved' })}>Save form</button>
+      <button onClick={onCancel}>Cancel form</button>
+    </div>
+  ),
+}));
+
+jest.mock('../QRCodeDesigner', () => ({
+  __esModule: true,
+  default: () => <div data-testid="qr-designer" />,
+}));
+
+jest.mock('../WorldMap', () => ({
+  __esModule: true,
+  default: () => <div data-testid="world-map" />,
+}));
+
+jest.mock('recharts', () => {
+  const actual = jest.requireActual('recharts');
+  return { ...actual, ResponsiveContainer: () => null };
+});
+
+const mockedApi = apiService as unknown as {
+  routes: Record<string, jest.Mock>;
+  domains: Record<string, jest.Mock>;
+  clickstream: Record<string, jest.Mock>;
+  plans: Record<string, jest.Mock>;
+};
+
+const makeRoute = (id: string, link: string): any => ({
+  id,
+  switch: 'main',
+  link,
+  dest: `https://example.com/${link}`,
+  destFormat: 'Http',
+  code: 0,
+  ttl: 0,
+  status: 'Active',
+  terminal: 'External',
+  domain: { id: 'd1', name: 'sho.rt', ownerId: 'o1', verificationStatus: 'Verified', verificationReason: '' },
+  properties: { routeId: id, ownerId: 'o1', domainId: 'd1', scripts: [], tags: [], custom: {}, opengraph: false, allowDebug: false },
+});
+
+const listedRoute = makeRoute('r1', 'first');
+const unlistedRoute = makeRoute('r9', 'deep-linked');
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="current-path">{location.pathname}</div>;
+}
+
+const currentPath = () => screen.getByTestId('current-path').textContent;
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <RoutesPage />
+      <LocationProbe />
+    </MemoryRouter>
+  );
+}
+
+const pageRoot = (container: HTMLElement) =>
+  container.querySelector('.routes-page') as HTMLElement;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  localStorage.clear();
+  mockWorkspaceState = { workspaces: [], currentWorkspaceId: 'ws1' };
+  mockedApi.routes.list.mockResolvedValue({ data: [listedRoute] });
+  mockedApi.routes.get.mockRejectedValue(new Error('not found'));
+  mockedApi.domains.list.mockResolvedValue({ data: [] });
+  mockedApi.domains.listShared.mockResolvedValue([]);
+  Object.values(mockedApi.clickstream).forEach((fn) => fn.mockResolvedValue([]));
+  mockedApi.clickstream.getRouteClicks.mockResolvedValue({});
+});
+
+describe('parseRoutesPath', () => {
+  it.each([
+    ['/routes', { view: 'list', routeId: null }],
+    ['/routes/', { view: 'list', routeId: null }],
+    ['/routes/new', { view: 'new', routeId: null }],
+    ['/routes/abc', { view: 'detail', routeId: 'abc' }],
+    ['/routes/abc/edit', { view: 'edit', routeId: 'abc' }],
+    ['/routes/abc/qr', { view: 'qr', routeId: 'abc' }],
+  ])('maps %s', (path, expected) => {
+    expect(parseRoutesPath(path)).toEqual(expected);
+  });
+
+  it('rejects unknown sub-paths', () => {
+    expect(parseRoutesPath('/routes/abc/nope')).toBeNull();
+    expect(parseRoutesPath('/routes/a/b/c')).toBeNull();
+  });
+
+  it('builds paths that round-trip', () => {
+    expect(parseRoutesPath(routePath('a b', 'edit'))).toEqual({ view: 'edit', routeId: 'a b' });
+  });
+});
+
+describe('RoutesPage URL views', () => {
+  it('shows the route cards without a detail pane or rail at /routes', async () => {
+    const { container } = renderAt('/routes');
+    expect(await screen.findByRole('list', { name: 'Routes' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(await screen.findByText('first')).toBeInTheDocument();
+    expect(pageRoot(container)).not.toHaveClass('has-detail');
+    expect(screen.queryByTestId('routes-rail')).toBeNull();
+  });
+
+  it('remembers the grid layout once chosen', async () => {
+    const first = renderAt('/routes');
+    expect(await screen.findByRole('list', { name: 'Routes' })).not.toHaveClass('rp-cards-grid');
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(screen.getByRole('list', { name: 'Routes' })).toHaveClass('rp-cards-grid');
+    expect(localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe('grid');
+    first.unmount();
+    renderAt('/routes');
+    expect(await screen.findByRole('list', { name: 'Routes' })).toHaveClass('rp-cards-grid');
+  });
+
+  it('opens the create form at /routes/new', async () => {
+    const { container } = renderAt('/routes/new');
+    const form = await screen.findByTestId('route-form');
+    expect(form).toHaveAttribute('data-route-id', '');
+    expect(screen.getByText('Create New Route')).toBeInTheDocument();
+    expect(pageRoot(container)).toHaveClass('has-detail');
+  });
+
+  it('shows analytics for a listed route at /routes/:id', async () => {
+    const { container } = renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(pageRoot(container)).toHaveClass('has-detail');
+    expect(mockedApi.routes.get).not.toHaveBeenCalled();
+  });
+
+  it('opens the edit form for the route at /routes/:id/edit', async () => {
+    renderAt('/routes/r1/edit');
+    expect(await screen.findByTestId('route-form')).toHaveAttribute('data-route-id', 'r1');
+  });
+
+  it('opens the QR designer at /routes/:id/qr', async () => {
+    renderAt('/routes/r1/qr');
+    expect(await screen.findByTestId('qr-designer')).toBeInTheDocument();
+  });
+
+  it('fetches a deep-linked route that is not in the loaded list', async () => {
+    mockedApi.routes.get.mockResolvedValue(unlistedRoute);
+    renderAt('/routes/r9');
+    expect(await screen.findByRole('heading', { name: 'deep-linked' })).toBeInTheDocument();
+    expect(mockedApi.routes.get).toHaveBeenCalledWith('r9');
+    expect(currentPath()).toBe('/routes/r9');
+  });
+
+  it('redirects to /routes when the route id is unknown', async () => {
+    renderAt('/routes/missing');
+    await waitFor(() => expect(currentPath()).toBe('/routes'));
+  });
+
+  it('redirects unknown sub-paths to /routes', async () => {
+    renderAt('/routes/r1/bogus');
+    await waitFor(() => expect(currentPath()).toBe('/routes'));
+  });
+});
+
+describe('RoutesPage navigation', () => {
+  it('navigates to /routes/:id when a route row is selected', async () => {
+    renderAt('/routes');
+    fireEvent.click(await screen.findByText('first'));
+    expect(currentPath()).toBe('/routes/r1');
+  });
+
+  it('navigates to /routes/new from the New route button', async () => {
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: /new route/i }));
+    expect(currentPath()).toBe('/routes/new');
+  });
+
+  it('navigates to the QR view from the row actions menu', async () => {
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for first' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'QR Code' }));
+    expect(currentPath()).toBe('/routes/r1/qr');
+  });
+
+  it('cancelling an edit returns to the route analytics', async () => {
+    renderAt('/routes/r1/edit');
+    fireEvent.click(await screen.findByText('Cancel form'));
+    expect(currentPath()).toBe('/routes/r1');
+  });
+
+  it('Escape on the create form returns to the list', async () => {
+    renderAt('/routes/new');
+    await screen.findByTestId('route-form');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(currentPath()).toBe('/routes');
+  });
+
+  it('Escape on the QR designer returns to the route analytics', async () => {
+    renderAt('/routes/r1/qr');
+    await screen.findByTestId('qr-designer');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(currentPath()).toBe('/routes/r1');
+  });
+
+  it.each(['/routes/new', '/routes/r1', '/routes/r1/edit', '/routes/r1/qr'])(
+    'the back-to-Routes control on %s returns to the list',
+    async (path) => {
+      const { container } = renderAt(path);
+      fireEvent.click(await screen.findByRole('button', { name: 'Routes', hidden: true }));
+      expect(currentPath()).toBe('/routes');
+      expect(pageRoot(container)).not.toHaveClass('has-detail');
+    }
+  );
+
+  it('does not render the back-to-Routes control on the list', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    expect(screen.queryByRole('button', { name: 'Routes', hidden: true })).not.toBeInTheDocument();
+  });
+
+  it('Ctrl+N opens the create form', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.keyDown(document, { key: 'n', ctrlKey: true });
+    expect(currentPath()).toBe('/routes/new');
+  });
+
+  it('after saving an edit, shows that route', async () => {
+    mockedApi.routes.update.mockResolvedValue(listedRoute);
+    renderAt('/routes/r1/edit');
+    fireEvent.click(await screen.findByText('Save form'));
+    await waitFor(() => expect(currentPath()).toBe('/routes/r1'));
+    expect(mockedApi.routes.update).toHaveBeenCalledWith('r1', { link: 'saved' });
+  });
+
+  it('after creating, shows the new route', async () => {
+    const created = makeRoute('r2', 'saved');
+    mockedApi.routes.create.mockResolvedValue(created);
+    renderAt('/routes/new');
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, created] });
+    fireEvent.click(await screen.findByText('Save form'));
+    await waitFor(() => expect(currentPath()).toBe('/routes/r2'));
+  });
+
+  it('does not leave a deep link when the workspace resolves initially', async () => {
+    mockWorkspaceState = { workspaces: [], currentWorkspaceId: null };
+    const { rerender } = renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    mockWorkspaceState = { workspaces: [], currentWorkspaceId: 'ws1' };
+    await act(async () => {
+      rerender(
+        <MemoryRouter initialEntries={['/routes/r1']}>
+          <RoutesPage />
+          <LocationProbe />
+        </MemoryRouter>
+      );
+    });
+    expect(currentPath()).toBe('/routes/r1');
+  });
+
+  it('returns to the list when the user switches workspace', async () => {
+    const { rerender } = renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    mockWorkspaceState = { workspaces: [], currentWorkspaceId: 'ws2' };
+    await act(async () => {
+      rerender(
+        <MemoryRouter initialEntries={['/routes/r1']}>
+          <RoutesPage />
+          <LocationProbe />
+        </MemoryRouter>
+      );
+    });
+    await waitFor(() => expect(currentPath()).toBe('/routes'));
+  });
+});
+
+describe('RoutesPage query state', () => {
+  const lastListParams = () => mockedApi.routes.list.mock.calls[mockedApi.routes.list.mock.calls.length - 1][0];
+  const manyRoutes = { data: [listedRoute], pagination: { page: 1, pageSize: 50, totalCount: 142, totalPages: 3 } };
+
+  it('changing the filter after paging starts again from page 1', async () => {
+    mockedApi.routes.list.mockResolvedValue(manyRoutes);
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Page 3' }));
+    await waitFor(() => expect(lastListParams().page).toBe(3));
+
+    fireEvent.click(screen.getByRole('button', { name: /All statuses/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Blocked' }));
+    await waitFor(() => expect(lastListParams()).toEqual(expect.objectContaining({ page: 1, status: 'Blocked' })));
+  });
+
+  it('switching workspace resets search, filter, sort and page', async () => {
+    mockedApi.routes.list.mockResolvedValue(manyRoutes);
+    const { rerender } = renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Page 2' }));
+    await waitFor(() => expect(lastListParams().page).toBe(2));
+
+    mockWorkspaceState = { workspaces: [], currentWorkspaceId: 'ws2' };
+    await act(async () => {
+      rerender(
+        <MemoryRouter initialEntries={['/routes']}>
+          <RoutesPage />
+          <LocationProbe />
+        </MemoryRouter>
+      );
+    });
+    await waitFor(() =>
+      expect(lastListParams()).toEqual({ page: 1, pageSize: 50, sort: 'created_desc', workspaceId: 'ws2' })
+    );
+  });
+
+  it('keeps the table\'s query when returning from a route', async () => {
+    mockedApi.routes.list.mockResolvedValue(manyRoutes);
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Page 2' }));
+    await waitFor(() => expect(lastListParams().page).toBe(2));
+    fireEvent.click(await screen.findByText('first'));
+    fireEvent.click(await screen.findByRole('button', { name: /All routes/ }));
+    expect(currentPath()).toBe('/routes');
+    expect(await screen.findByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('RoutesPage row actions', () => {
+  const blockedRoute = { ...makeRoute('r3', 'held'), status: 'Blocked' };
+  const openMenu = async (link: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: `Actions for ${link}` }));
+    return screen.findByRole('menu');
+  };
+  const items = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((m) => m.textContent);
+
+  it('offers Copy URL, QR Code, Edit and Delete for an active route without opening it', async () => {
+    renderAt('/routes');
+    const menu = await openMenu('first');
+    expect(items(menu)).toEqual(['Copy URL', 'QR Code', 'Edit', 'Delete']);
+    expect(currentPath()).toBe('/routes');
+  });
+
+  it('adds Unblock for a blocked route', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, blockedRoute] });
+    renderAt('/routes');
+    expect(items(await openMenu('held'))).toEqual(['Copy URL', 'QR Code', 'Edit', 'Unblock', 'Delete']);
+  });
+
+  it('shows the actions button without hovering', async () => {
+    renderAt('/routes');
+    expect(await screen.findByRole('button', { name: 'Actions for first' })).toBeVisible();
+  });
+
+  it('is usable from the keyboard', async () => {
+    renderAt('/routes');
+    const button = await screen.findByRole('button', { name: 'Actions for first' });
+    fireEvent.keyDown(button, { key: 'ArrowDown' });
+    const menu = await screen.findByRole('menu');
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'Copy URL' })).toHaveFocus());
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(within(menu).getByRole('menuitem', { name: 'QR Code' })).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it('edits from the menu', async () => {
+    renderAt('/routes');
+    fireEvent.click(within(await openMenu('first')).getByRole('menuitem', { name: 'Edit' }));
+    expect(currentPath()).toBe('/routes/r1/edit');
+  });
+
+  it('copies the short URL', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    renderAt('/routes');
+    fireEvent.click(within(await openMenu('first')).getByRole('menuitem', { name: 'Copy URL' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://sho.rt/first'));
+  });
+
+  it('reloads the page after deleting', async () => {
+    mockShowConfirm.mockResolvedValue(true);
+    mockedApi.routes.delete.mockResolvedValue(undefined);
+    renderAt('/routes');
+    const menu = await openMenu('first');
+    const loads = mockedApi.routes.list.mock.calls.length;
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }));
+    await waitFor(() => expect(mockedApi.routes.delete).toHaveBeenCalledWith('r1'));
+    await waitFor(() => expect(mockedApi.routes.list.mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it('does not delete when the confirmation is declined', async () => {
+    mockShowConfirm.mockResolvedValue(false);
+    renderAt('/routes');
+    fireEvent.click(within(await openMenu('first')).getByRole('menuitem', { name: 'Delete' }));
+    await waitFor(() => expect(mockShowConfirm).toHaveBeenCalled());
+    expect(mockedApi.routes.delete).not.toHaveBeenCalled();
+  });
+
+  it('reloads the page after unblocking', async () => {
+    mockShowConfirm.mockResolvedValue(true);
+    mockedApi.routes.unblock.mockResolvedValue(blockedRoute);
+    mockedApi.routes.list.mockResolvedValue({ data: [blockedRoute] });
+    renderAt('/routes');
+    const menu = await openMenu('held');
+    const loads = mockedApi.routes.list.mock.calls.length;
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Unblock' }));
+    await waitFor(() => expect(mockedApi.routes.unblock).toHaveBeenCalledWith('r3'));
+    await waitFor(() => expect(mockedApi.routes.list.mock.calls.length).toBeGreaterThan(loads));
+  });
+});
+
+describe('RoutesPage rail', () => {
+  const second = makeRoute('r2', 'second');
+  const rail = () => screen.getByTestId('routes-rail');
+  const pageOf = (ids: string[], totalCount: number) => ({
+    data: ids.map((id) => makeRoute(id, `link-${id}`)),
+    pagination: { page: 1, pageSize: 50, totalCount, totalPages: Math.ceil(totalCount / 50) },
+  });
+
+  it('shows each rail route as a card with status and short URL but no destination', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    const card = within(rail()).getByRole('link', { name: /^second\b/ });
+    expect(within(card).getByText('Active')).toBeInTheDocument();
+    expect(within(card).getByText('sho.rt/second')).toBeInTheDocument();
+    expect(within(card).queryByText(/example\.com/)).toBeNull();
+  });
+
+  it('lists the routes beside a route and highlights the current one', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    expect(within(rail()).getByRole('link', { name: /^first\b/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(rail()).getByRole('link', { name: /^second\b/ })).not.toHaveAttribute('aria-current');
+  });
+
+  it('moves to another route from the rail', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    fireEvent.click(within(rail()).getByRole('link', { name: /^second\b/ }));
+    expect(currentPath()).toBe('/routes/r2');
+    expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+    expect(within(rail()).getByRole('link', { name: /^second\b/ })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('returns to the table from the rail', async () => {
+    renderAt('/routes/r1');
+    fireEvent.click(await screen.findByRole('button', { name: /All routes/ }));
+    expect(currentPath()).toBe('/routes');
+    expect(await screen.findByRole('list', { name: 'Routes' })).toBeInTheDocument();
+  });
+
+  it('searches the same results as the table', async () => {
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    fireEvent.change(screen.getByLabelText('Search routes in the rail'), { target: { value: 'promo' } });
+    await waitFor(() =>
+      expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'promo', page: 1 }))
+    );
+    fireEvent.click(screen.getByRole('button', { name: /All routes/ }));
+    expect(screen.getByLabelText('Search routes')).toHaveValue('promo');
+  });
+
+  it('keeps the table\'s filter', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute] });
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: /All statuses/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Blocked' }));
+    await waitFor(() =>
+      expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Blocked' }))
+    );
+    const calls = mockedApi.routes.list.mock.calls.length;
+    fireEvent.click(await screen.findByText('first'));
+    await screen.findByTestId('routes-rail');
+    // The rail shows the table's results: no new, unfiltered request.
+    expect(mockedApi.routes.list.mock.calls.length).toBe(calls);
+  });
+
+  it('loads the next 50 matching routes into the rail', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `a${i}`);
+    mockedApi.routes.list.mockResolvedValue(pageOf(ids, 60));
+    renderAt('/routes/a0');
+    await screen.findByRole('heading', { name: 'link-a0' });
+    expect(within(rail()).getAllByRole('link')).toHaveLength(50);
+
+    mockedApi.routes.list.mockResolvedValue(pageOf(Array.from({ length: 10 }, (_, i) => `b${i}`), 60));
+    fireEvent.click(within(rail()).getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(within(rail()).getAllByRole('link')).toHaveLength(60));
+    expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(within(rail()).queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it.each(['/routes/new', '/routes/r1/edit', '/routes/r1/qr'])('is dimmed and inert on %s', async (path) => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
+    renderAt(path);
+    const link = await within(await screen.findByTestId('routes-rail')).findByRole('link', { name: /^second\b/ });
+    expect(rail()).toHaveClass('inert');
+    fireEvent.click(link);
+    expect(currentPath()).toBe(path);
+  });
+
+  it('is active beside route analytics', async () => {
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    expect(rail()).not.toHaveClass('inert');
+  });
+});
+
+describe('RoutesPage route analytics header', () => {
+  const longDest = `https://shop.example.com/${'category/'.repeat(35)}item?utm_source=x`;
+
+  it('shows a long destination on one cut-off line with the full URL on hover', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [{ ...listedRoute, dest: longDest }] });
+    renderAt('/routes/r1');
+    const dest = await screen.findByTestId('route-destination');
+    expect(dest).toHaveTextContent(longDest);
+    expect(dest).toHaveAttribute('title', longDest);
+    expect(dest).toHaveClass('rd-dest');
+    expect(screen.getByRole('heading', { name: 'first' })).toHaveClass('rd-link');
+  });
+
+  it('copies the full destination and confirms it', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    mockedApi.routes.list.mockResolvedValue({ data: [{ ...listedRoute, dest: longDest }] });
+    renderAt('/routes/r1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy destination' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(longDest));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('shows the short URL with copy and open controls', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    renderAt('/routes/r1');
+    const short = await screen.findByTestId('route-short-url');
+    expect(short).toHaveTextContent('sho.rt/first');
+    expect(short).toHaveAttribute('title', 'https://sho.rt/first');
+    const open = screen.getByRole('link', { name: 'Open short URL in a new tab' });
+    expect(open).toHaveAttribute('href', 'https://sho.rt/first');
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy short URL' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://sho.rt/first'));
+  });
+
+  it('opens the destination in a new tab', async () => {
+    renderAt('/routes/r1');
+    const open = await screen.findByRole('link', { name: 'Open destination in a new tab' });
+    expect(open).toHaveAttribute('href', 'https://example.com/first');
+    expect(open).toHaveAttribute('target', '_blank');
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+});
+
+describe('RoutesPage in a workspace suspended by plan', () => {
+  const suspended = (value: boolean) => ({
+    workspaces: [],
+    currentWorkspaceId: 'ws1',
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: {} },
+      suspended: value,
+      memberUsage: { used: 0, suspended: 0 },
+    },
+  });
+
+  it('hides creating, editing and deleting routes and says why', async () => {
+    mockWorkspaceState = suspended(true);
+    renderAt('/routes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for first' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Copy URL', 'QR Code']);
+    expect(screen.queryByRole('button', { name: /new route/i })).toBeNull();
+    expect(screen.getByRole('note')).toHaveTextContent(/read-only/);
+  });
+
+  it('hides editing on the route analytics of a read-only workspace', async () => {
+    mockWorkspaceState = suspended(true);
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.queryByText('Edit Route')).toBeNull();
+    expect(screen.getByRole('note')).toHaveTextContent(/read-only/);
+  });
+
+  it('keeps them when the workspace is active', async () => {
+    mockWorkspaceState = suspended(false);
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.getByText('Edit Route')).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('RoutesPage and the route limit', () => {
+  const owner = (routes: { used: number; suspended: number }, role = 'Owner') => ({
+    workspaces: [{ id: 'ws1', name: 'w', userRole: role }],
+    currentWorkspaceId: 'ws1',
+    refreshEntitlements: jest.fn().mockResolvedValue(undefined),
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: { routes: 2 } },
+      suspended: false,
+      memberUsage: { used: 0, suspended: 0 },
+      routeUsage: routes,
+      clickUsage: { used: 0, resetsAt: '2027-01-01T00:00:00Z' },
+    },
+  });
+
+  it('locks New route at the Owner\'s limit and says why', async () => {
+    mockWorkspaceState = owner({ used: 2, suspended: 0 });
+    renderAt('/routes');
+    const create = await screen.findByRole('button', { name: /New route/ });
+    expect(create).toBeDisabled();
+    expect(screen.getByTestId('plan-lock-routes')).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent("The Owner's plan allows 2 routes, and 2 are in use.");
+  });
+
+  it('keeps New route open below the limit', async () => {
+    mockWorkspaceState = owner({ used: 1, suspended: 0 });
+    renderAt('/routes');
+    expect(await screen.findByRole('button', { name: /New route/ })).toBeEnabled();
+    expect(screen.queryByTestId('plan-lock-routes')).toBeNull();
+  });
+
+  it('marks suspended routes and lets the Owner swap one in', async () => {
+    const suspended = { ...makeRoute('r2', 'second'), suspendedByPlan: true };
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, suspended] });
+    mockedApi.plans.swapRoute.mockResolvedValue(undefined);
+    mockWorkspaceState = owner({ used: 3, suspended: 1 });
+    renderAt('/routes');
+    expect(await screen.findByText('Suspended by plan')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for second' }));
+    const swap = await screen.findByRole('group', { name: 'Make second active in place of' });
+    fireEvent.click(within(swap).getByRole('menuitem', { name: 'first' }));
+    const loads = mockedApi.routes.list.mock.calls.length;
+    await waitFor(() => expect(mockedApi.plans.swapRoute).toHaveBeenCalledWith('r2', 'r1'));
+    await waitFor(() => expect(mockWorkspaceState.refreshEntitlements).toHaveBeenCalled());
+    expect(mockedApi.routes.list.mock.calls.length).toBeGreaterThan(loads);
+  });
+
+  it('shows no swap to members who are not the Owner', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, { ...makeRoute('r2', 'second'), suspendedByPlan: true }] });
+    mockWorkspaceState = owner({ used: 3, suspended: 1 }, 'Admin');
+    renderAt('/routes');
+    expect(await screen.findByText('Suspended by plan')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for second' }));
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('group', { name: 'Make second active in place of' })).toBeNull();
+  });
+});
+
+describe('RoutesPage route analytics over the click limit', () => {
+  const overLimit = (used: number) => ({
+    workspaces: [{ id: 'ws1', name: 'w', userRole: 'Member' }],
+    currentWorkspaceId: 'ws1',
+    entitlements: {
+      workspaceId: 'ws1',
+      entitlements: { planKey: 'free', values: { monthly_clicks: 10_000 } },
+      suspended: false,
+      memberUsage: { used: 0, suspended: 0 },
+      clickUsage: { used, resetsAt: '2027-01-01T00:00:00Z' },
+    },
+  });
+
+  it('shows the paused panel instead of charts when the Owner is over the limit', async () => {
+    mockWorkspaceState = overLimit(12_000);
+    renderAt('/routes/r1');
+    expect(await screen.findByTestId('analytics-paused')).toHaveTextContent(
+      /12,000 clicks this month, more than the 10,000.*Links keep working.*January 1/
+    );
+    expect(screen.queryByText('Total Clicks')).toBeNull();
+  });
+
+  it('shows it as soon as the API refuses analytics for the click limit', async () => {
+    mockWorkspaceState = overLimit(9_000); // entitlements not yet refreshed
+    renderAt('/routes/r1');
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.queryByTestId('analytics-paused')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('shortas:upgrade-required', {
+        detail: { key: 'monthly_clicks', value: 10_000, usage: 10_200 },
+      }));
+    });
+    expect(await screen.findByTestId('analytics-paused')).toHaveTextContent(/10,200 clicks/);
+  });
+});

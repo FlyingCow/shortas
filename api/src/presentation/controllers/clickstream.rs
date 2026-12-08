@@ -886,7 +886,7 @@ pub async fn get_route_performance(req: &mut Request, depot: &mut Depot, res: &m
 
     let stats = match app_state
         .click_aggregator
-        .get_route_performance(owner_id, workspace_id.as_deref(), from_date, to_date, limit)
+        .get_route_performance(owner_id, workspace_id.as_deref(), None, from_date, to_date, limit)
         .await
     {
         Ok(stats) => stats,
@@ -1426,6 +1426,25 @@ pub async fn get_workspace_stats(req: &mut Request, depot: &mut Depot, res: &mut
     }
 }
 
+/// Most route ids one top-routes request may name.
+const MAX_TOP_ROUTE_IDS: usize = 100;
+
+/// Parses the comma-separated `routeIds` filter of the workspace top routes.
+fn parse_top_route_ids(raw: Option<&str>) -> Result<Option<Vec<Uuid>>, ApiError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let ids = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Uuid::parse_str)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ApiError::validation("routeIds must be comma-separated route IDs"))?;
+    if ids.len() > MAX_TOP_ROUTE_IDS {
+        return Err(ApiError::validation(format!("At most {MAX_TOP_ROUTE_IDS} routeIds")));
+    }
+    Ok(Some(ids))
+}
+
 /// Get top routes for a workspace.
 #[endpoint(
     operation_id = "get_workspace_top_routes",
@@ -1434,12 +1453,14 @@ pub async fn get_workspace_stats(req: &mut Request, depot: &mut Depot, res: &mut
     tags("ClickStream"),
     parameters(
         ("workspace_id" = String, Path, description = "Workspace ID"),
+        ("routeIds" = Option<String>, Query, description = "Only these routes: comma-separated route IDs, at most 100. Routes without clicks in the period are absent; limit is ignored"),
         ("from" = Option<String>, Query, description = "Start date (ISO 8601)"),
         ("to" = Option<String>, Query, description = "End date (ISO 8601)"),
         ("limit" = Option<i32>, Query, description = "Maximum results")
     ),
     responses(
-        (status_code = 200, description = "Top routes", body = Vec<TopRoute>)
+        (status_code = 200, description = "Top routes", body = Vec<TopRoute>),
+        (status_code = 400, description = "Invalid routeIds")
     )
 )]
 pub async fn get_workspace_top_routes(req: &mut Request, depot: &mut Depot, res: &mut Response) {
@@ -1472,13 +1493,43 @@ pub async fn get_workspace_top_routes(req: &mut Request, depot: &mut Depot, res:
         .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
         .map(|dt| dt.with_timezone(&Utc));
     let limit: Option<i32> = req.query("limit");
+    let route_ids = match parse_top_route_ids(req.query::<String>("routeIds").as_deref()) {
+        Ok(ids) => ids,
+        Err(e) => {
+            render_error(res, e);
+            return;
+        }
+    };
 
     match app_state
         .click_aggregator
-        .get_workspace_top_routes(&workspace_id, from, to, limit)
+        .get_workspace_top_routes(&workspace_id, route_ids.as_deref(), from, to, limit)
         .await
     {
         Ok(routes) => render_success(res, routes),
         Err(e) => render_error(res, ApiError::external_service(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod top_route_ids_tests {
+    use super::*;
+
+    #[test]
+    fn absent_route_ids_keep_todays_behaviour() {
+        assert_eq!(parse_top_route_ids(None).unwrap(), None);
+    }
+
+    #[test]
+    fn route_ids_are_parsed() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(parse_top_route_ids(Some(&format!("{a}, {b}"))).unwrap(), Some(vec![a, b]));
+    }
+
+    #[test]
+    fn more_than_100_route_ids_is_a_validation_error() {
+        let many = (0..=MAX_TOP_ROUTE_IDS).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>().join(",");
+        assert_eq!(parse_top_route_ids(Some(&many)).unwrap_err().status_code(), 400);
+        assert_eq!(parse_top_route_ids(Some("nope")).unwrap_err().status_code(), 400);
     }
 }

@@ -382,8 +382,9 @@ impl RouteRepository for PgRouteRepository {
 
         let total_count: i64 = count_row.try_get("count").unwrap_or(0);
 
-        // Data query
-        let rows = sqlx::query(
+        // Data query. The ORDER BY comes from a fixed list (RouteSort), never
+        // from request text.
+        let data_sql = format!(
             r#"
             SELECT r.*,
                    p.id as properties_id, p.route_id as prop_route_id, p.domain_id as prop_domain_id,
@@ -399,10 +400,12 @@ impl RouteRepository for PgRouteRepository {
               AND ($4::uuid IS NULL OR r.domain_id = $4)
               AND ($5::text IS NULL OR r.link ILIKE $5 OR r.dest ILIKE $5)
               AND ($6::uuid[] IS NULL OR r.id = ANY($6))
-            ORDER BY r.created_at DESC
+            ORDER BY {order_by}
             LIMIT $7 OFFSET $8
             "#,
-        )
+            order_by = filters.sort.order_by(),
+        );
+        let rows = sqlx::query(&data_sql)
         .bind(filters.status.as_deref())
         .bind(filters.owner_id.as_deref())
         .bind(filters.workspace_id.as_deref())
@@ -805,6 +808,7 @@ impl RouteRepository for PgRouteRepository {
 mod tests {
     use super::*;
     use crate::domain::entities::ErrorCode;
+    use crate::domain::traits::RouteSort;
     use crate::infrastructure::repositories::conversion_repo::tests::test_pool;
     use crate::infrastructure::repositories::plan_repo::tests::{insert_user, owned_workspace};
 
@@ -912,6 +916,95 @@ mod tests {
         let order: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT plan_order FROM routes WHERE id = $1")
             .bind(route.id).fetch_one(&pool).await.unwrap();
         assert_eq!(order.format("%Y").to_string(), "2001");
+    }
+
+    fn in_workspace(workspace: Uuid, sort: RouteSort) -> RouteFilters {
+        RouteFilters { workspace_id: Some(workspace.to_string()), sort, ..Default::default() }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn list_sorts_by_link_across_pages() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        for link in ["gamma", "Beta", "alpha", "delta"] {
+            let mut route = route_for(&owner, team, "main");
+            route.link = format!("{link}-{}", Uuid::new_v4());
+            repo.create(&route, None).await.unwrap();
+        }
+
+        let first = repo.list(1, 2, in_workspace(team, RouteSort::LinkAsc)).await.unwrap();
+        let second = repo.list(2, 2, in_workspace(team, RouteSort::LinkAsc)).await.unwrap();
+        let links: Vec<String> = first.items.iter().chain(&second.items)
+            .map(|r| r.link.split('-').next().unwrap().to_lowercase()).collect();
+        assert_eq!(links, ["alpha", "beta", "delta", "gamma"], "case is ignored");
+        assert_eq!(first.total_count, 4);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn list_pages_are_stable_when_creation_times_are_equal() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let mut created = Vec::new();
+        for _ in 0..6 {
+            created.push(repo.create(&route_for(&owner, team, "main"), None).await.unwrap().id);
+        }
+        sqlx::query("UPDATE routes SET created_at = '2001-01-01' WHERE id = ANY($1)")
+            .bind(&created).execute(&pool).await.unwrap();
+
+        for sort in [RouteSort::CreatedDesc, RouteSort::CreatedAsc] {
+            let mut seen = Vec::new();
+            for page in 1..=3 {
+                seen.extend(repo.list(page, 2, in_workspace(team, sort)).await.unwrap().items.iter().map(|r| r.id));
+            }
+            let mut unique = seen.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), 6, "{sort:?}: pages overlap or skip a route");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn list_newest_first_by_default() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let old = repo.create(&route_for(&owner, team, "main"), None).await.unwrap().id;
+        let new = repo.create(&route_for(&owner, team, "main"), None).await.unwrap().id;
+        sqlx::query("UPDATE routes SET created_at = '2001-01-01' WHERE id = $1").bind(old).execute(&pool).await.unwrap();
+
+        let ids: Vec<Uuid> = repo.list(1, 10, in_workspace(team, RouteSort::default())).await.unwrap()
+            .items.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [new, old]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL"]
+    async fn blocked_status_filter_matches_every_blocking_reason() {
+        let pool = test_pool().await;
+        let repo = PgRouteRepository::new(pool.clone());
+        let owner = insert_user(&pool).await;
+        let team = owned_workspace(&pool, &owner, "User").await;
+        let mut expected = Vec::new();
+        for reason in [BlockedReason::Unknown, BlockedReason::Reasoned("phishing".into())] {
+            let mut route = route_for(&owner, team, "main");
+            route.status = RouteStatus::Blocked(reason);
+            expected.push(repo.create(&route, None).await.unwrap().id);
+        }
+        repo.create(&route_for(&owner, team, "main"), None).await.unwrap(); // active
+
+        let filters = RouteFilters { status: Some("Blocked".into()), ..in_workspace(team, RouteSort::default()) };
+        let mut ids: Vec<Uuid> = repo.list(1, 10, filters).await.unwrap().items.iter().map(|r| r.id).collect();
+        ids.sort();
+        expected.sort();
+        assert_eq!(ids, expected);
     }
 
     async fn reconciles_queued(pool: &PgPool, owner: &str) -> i64 {

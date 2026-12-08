@@ -428,7 +428,7 @@ pub async fn get_workspace_top_links(ctx: &ToolCtx, args: TopLinksArgs) -> ToolR
     let mut performance = ctx
         .app
         .click_aggregator
-        .get_route_performance(None, Some(&workspace.to_string()), Some(range.from), Some(range.to), Some(limit))
+        .get_route_performance(None, Some(&workspace.to_string()), None, Some(range.from), Some(range.to), Some(limit))
         .await
         .map_err(external)?;
     performance.sort_by(|a, b| b.total_clicks.cmp(&a.total_clicks));

@@ -31,7 +31,9 @@ pub trait ClickStreamStore: Send + Sync {
     async fn get_browser_stats(&self, owner_id: Option<&str>, workspace_id: Option<&str>, route_id: Option<&str>, from_date: Option<&str>, to_date: Option<&str>) -> Result<Vec<BrowserStatsDto>>;
 
     /// Get route performance statistics
-    async fn get_route_performance(&self, owner_id: Option<&str>, workspace_id: Option<&str>, from_date: Option<&str>, to_date: Option<&str>, limit: Option<u32>) -> Result<Vec<RoutePerformanceDto>>;
+    /// Clicks per route, most clicked first. `route_ids` limits the result to
+    /// those routes and returns all of them that have clicks.
+    async fn get_route_performance(&self, owner_id: Option<&str>, workspace_id: Option<&str>, route_ids: Option<&[String]>, from_date: Option<&str>, to_date: Option<&str>, limit: Option<u32>) -> Result<Vec<RoutePerformanceDto>>;
 
     /// Get top destinations
     async fn get_top_destinations(&self, owner_id: Option<&str>, workspace_id: Option<&str>, route_id: Option<&str>, from_date: Option<&str>, to_date: Option<&str>, limit: Option<u32>) -> Result<Vec<TopDestinationDto>>;

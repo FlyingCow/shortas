@@ -212,6 +212,9 @@ export interface RouteDto {
   suspendedByPlan?: boolean;
 }
 
+/** Order of the route list: newest first, oldest first, or by link A to Z. */
+export type RouteSort = 'created_desc' | 'created_asc' | 'link_asc';
+
 export interface PaginatedResponse<T> {
   data: T[];
   pagination: {
@@ -838,8 +841,11 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const apiService = {
   // Routes API
   routes: {
-    /** `ids` limits the list to those routes; the API takes at most 100. */
-    list: async (params?: { page?: number; pageSize?: number; search?: string; status?: string; workspaceId?: string; ids?: string[] }): Promise<PaginatedResponse<RouteDto>> => {
+    /**
+     * `ids` limits the list to those routes; the API takes at most 100.
+     * `sort` defaults to newest first on the server.
+     */
+    list: async (params?: { page?: number; pageSize?: number; search?: string; status?: string; workspaceId?: string; ids?: string[]; sort?: RouteSort }): Promise<PaginatedResponse<RouteDto>> => {
       if (useMockData) {
         await delay(500); // Simulate network delay
         const page = params?.page || 1;
@@ -1005,6 +1011,28 @@ export const apiService = {
 
   // ClickStream API
   clickstream: {
+    /**
+     * Clicks per route over [from, to] for up to 100 routes of a workspace,
+     * keyed by route id. Routes without clicks in the period are absent.
+     */
+    getRouteClicks: async (
+      workspaceId: string,
+      routeIds: string[],
+      from: Date,
+      to: Date
+    ): Promise<Record<string, number>> => {
+      if (routeIds.length === 0) return {};
+      const response = await routerApi.get(
+        `/clickstream/workspaces/${encodeURIComponent(workspaceId)}/top-routes`,
+        { params: { routeIds: routeIds.join(','), from: from.toISOString(), to: to.toISOString() } }
+      );
+      const counts: Record<string, number> = {};
+      for (const row of (response.data ?? []) as { route_id: string; clicks: number }[]) {
+        counts[row.route_id] = row.clicks;
+      }
+      return counts;
+    },
+
     getAll: async (params?: { routeId?: string; workspaceId?: string; startDate?: string; endDate?: string }): Promise<ClickStreamEvent[]> => {
       const response = await routerApi.get('/clickstream', { params });
       return response.data;
