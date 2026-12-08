@@ -426,6 +426,7 @@ const RoutesPage: React.FC = () => {
         routeHref={routeHref}
         onBack={() => navigate('/routes')}
         inert={inert}
+        iconRefreshKey={iconRefreshKey}
       />
 
       <div className="rp-detail">

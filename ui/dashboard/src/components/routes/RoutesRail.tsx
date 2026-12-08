@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, RefreshCw, Search } from 'lucide-react';
 import { RouteDto } from '../../services/api';
+import RouteIcon from './RouteIcon';
 import { statusBadgeClass, statusLabel } from './routeHelpers';
 
 interface RoutesRailProps {
@@ -17,9 +18,11 @@ interface RoutesRailProps {
   onBack: () => void;
   /** Dimmed and unresponsive while a form or the QR designer is shown. */
   inert: boolean;
+  iconRefreshKey: number;
 }
 
-/** The narrow list of routes beside a route's detail views. */
+/** The narrow list of routes beside a route's detail views: the list's cards
+ * without the destination or clicks. */
 const RoutesRail: React.FC<RoutesRailProps> = ({
   routes,
   currentId,
@@ -32,6 +35,7 @@ const RoutesRail: React.FC<RoutesRailProps> = ({
   routeHref,
   onBack,
   inert,
+  iconRefreshKey,
 }) => (
   <aside
     className={`rp-rail${inert ? ' inert' : ''}`}
@@ -63,16 +67,24 @@ const RoutesRail: React.FC<RoutesRailProps> = ({
           <Link
             key={route.id || route.link}
             to={routeHref(route)}
-            className={`rp-rail-item${current ? ' current' : ''}`}
+            className={`card rp-rail-item${current ? ' current' : ''}`}
             aria-current={current ? 'page' : undefined}
-            title={`${route.link} (${statusLabel(route.status)})`}
+            title={route.domain?.name ? `${route.domain.name}/${route.link}` : route.link}
             tabIndex={inert ? -1 : undefined}
             onClick={(e) => {
               if (inert) e.preventDefault();
             }}
           >
-            <span className={`rp-status-dot ${statusBadgeClass(route.status)}`} aria-hidden="true" />
-            <span className="rp-rail-link">{route.link}</span>
+            <RouteIcon route={route} iconRefreshKey={iconRefreshKey} small />
+            <span className="rp-rail-item-details">
+              <span className="rp-rail-item-name">
+                <span className="rp-rail-link">{route.link}</span>
+                <span className={`badge ${statusBadgeClass(route.status)}`}>{statusLabel(route.status)}</span>
+              </span>
+              {route.domain?.name && (
+                <span className="rp-rail-item-short">{route.domain.name}/{route.link}</span>
+              )}
+            </span>
           </Link>
         );
       })}

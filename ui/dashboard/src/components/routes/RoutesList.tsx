@@ -1,11 +1,12 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, ChevronLeft, ChevronRight, LayoutGrid, LayoutList, Link2, RefreshCw, Search } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, LayoutGrid, LayoutList, RefreshCw, Search } from 'lucide-react';
 import { RouteDto, RouteSort } from '../../services/api';
 import Dropdown from '../Dropdown';
 import RefreshButton from '../RefreshButton';
 import { SuspendedBadge } from '../plans/PlanHints';
 import RouteActionsMenu, { RouteActionGroup } from './RouteActionsMenu';
+import RouteIcon from './RouteIcon';
 import { RouteClicks } from './useRoutesPage';
 import {
   ClicksPeriod,
@@ -13,7 +14,6 @@ import {
   RouteStatusFilter,
   RoutesQuery,
   displayDest,
-  faviconUrl,
   statusBadgeClass,
   statusLabel,
 } from './routeHelpers';
@@ -156,22 +156,6 @@ const StatusBadges: React.FC<{ route: RouteDto }> = ({ route }) => (
     {route.code > 0 && <span className="rp-code">{route.code}</span>}
   </>
 );
-
-/** The route's favicon in a tile, or a link icon when it has none. */
-const RouteIcon: React.FC<{ route: RouteDto; iconRefreshKey: number }> = ({ route, iconRefreshKey }) => {
-  const url = faviconUrl(route, iconRefreshKey);
-  const [failed, setFailed] = React.useState(false);
-  React.useEffect(() => setFailed(false), [url]);
-  return (
-    <div className="rp-route-card-icon">
-      {url && !failed ? (
-        <img key={`favicon-${route.id}-${iconRefreshKey}`} src={url} alt="" onError={() => setFailed(true)} />
-      ) : (
-        <Link2 size={18} />
-      )}
-    </div>
-  );
-};
 
 const EmptyRoutes: React.FC<{ query: RoutesQuery }> = ({ query }) => (
   <div className="rs-empty-list">

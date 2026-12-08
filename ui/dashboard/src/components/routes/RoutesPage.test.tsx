@@ -472,22 +472,32 @@ describe('RoutesPage rail', () => {
     pagination: { page: 1, pageSize: 50, totalCount, totalPages: Math.ceil(totalCount / 50) },
   });
 
+  it('shows each rail route as a card with status and short URL but no destination', async () => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
+    renderAt('/routes/r1');
+    await screen.findByRole('heading', { name: 'first' });
+    const card = within(rail()).getByRole('link', { name: /^second\b/ });
+    expect(within(card).getByText('Active')).toBeInTheDocument();
+    expect(within(card).getByText('sho.rt/second')).toBeInTheDocument();
+    expect(within(card).queryByText(/example\.com/)).toBeNull();
+  });
+
   it('lists the routes beside a route and highlights the current one', async () => {
     mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
     renderAt('/routes/r1');
     await screen.findByRole('heading', { name: 'first' });
-    expect(within(rail()).getByRole('link', { name: 'first' })).toHaveAttribute('aria-current', 'page');
-    expect(within(rail()).getByRole('link', { name: 'second' })).not.toHaveAttribute('aria-current');
+    expect(within(rail()).getByRole('link', { name: /^first\b/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(rail()).getByRole('link', { name: /^second\b/ })).not.toHaveAttribute('aria-current');
   });
 
   it('moves to another route from the rail', async () => {
     mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
     renderAt('/routes/r1');
     await screen.findByRole('heading', { name: 'first' });
-    fireEvent.click(within(rail()).getByRole('link', { name: 'second' }));
+    fireEvent.click(within(rail()).getByRole('link', { name: /^second\b/ }));
     expect(currentPath()).toBe('/routes/r2');
     expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
-    expect(within(rail()).getByRole('link', { name: 'second' })).toHaveAttribute('aria-current', 'page');
+    expect(within(rail()).getByRole('link', { name: /^second\b/ })).toHaveAttribute('aria-current', 'page');
   });
 
   it('returns to the table from the rail', async () => {
@@ -540,7 +550,7 @@ describe('RoutesPage rail', () => {
   it.each(['/routes/new', '/routes/r1/edit', '/routes/r1/qr'])('is dimmed and inert on %s', async (path) => {
     mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
     renderAt(path);
-    const link = await within(await screen.findByTestId('routes-rail')).findByRole('link', { name: 'second' });
+    const link = await within(await screen.findByTestId('routes-rail')).findByRole('link', { name: /^second\b/ });
     expect(rail()).toHaveClass('inert');
     fireEvent.click(link);
     expect(currentPath()).toBe(path);
@@ -574,6 +584,20 @@ describe('RoutesPage route analytics header', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Copy destination' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(longDest));
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('shows the short URL with copy and open controls', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    renderAt('/routes/r1');
+    const short = await screen.findByTestId('route-short-url');
+    expect(short).toHaveTextContent('sho.rt/first');
+    expect(short).toHaveAttribute('title', 'https://sho.rt/first');
+    const open = screen.getByRole('link', { name: 'Open short URL in a new tab' });
+    expect(open).toHaveAttribute('href', 'https://sho.rt/first');
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy short URL' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://sho.rt/first'));
   });
 
   it('opens the destination in a new tab', async () => {

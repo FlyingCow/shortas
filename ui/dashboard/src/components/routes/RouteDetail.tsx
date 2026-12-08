@@ -28,6 +28,7 @@ import {
 import { apiService, RouteDto, WorkspaceDto } from '../../services/api';
 import { getCountryDisplayName } from '../../utils/countries';
 import LoadingSpinner from '../LoadingSpinner';
+import { displayDest, shortUrl } from './routeHelpers';
 import RefreshButton from '../RefreshButton';
 import WorldMap from '../WorldMap';
 import RouteConversions from '../conversions/RouteConversions';
@@ -242,6 +243,24 @@ const RouteDetail: React.FC<RouteDetailProps> = ({
           <div className="rd-line">
             <h2 className="rd-link" title={selectedRoute.link}>{selectedRoute.link}</h2>
           </div>
+          {selectedRoute.domain?.name && (
+            <div className="rd-line rd-short-line">
+              <span className="rd-short" title={shortUrl(selectedRoute)} data-testid="route-short-url">
+                {displayDest(shortUrl(selectedRoute))}
+              </span>
+              <CopyButton text={shortUrl(selectedRoute)} label="Copy short URL" />
+              <a
+                className="rd-icon-btn"
+                href={shortUrl(selectedRoute)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Open short URL in a new tab"
+                title="Open short URL in a new tab"
+              >
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          )}
           <div className="rd-line rd-dest-line">
             <span className="rd-arrow" aria-hidden="true">&rarr;</span>
             <span className="route-destination rd-dest" title={selectedRoute.dest} data-testid="route-destination">
