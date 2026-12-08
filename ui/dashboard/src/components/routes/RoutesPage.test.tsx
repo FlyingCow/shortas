@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import RoutesPage, { LAYOUT_STORAGE_KEY, parseRoutesPath, routePath } from './RoutesPage';
+import RoutesPage, { LAYOUT_STORAGE_KEY, parseCompare, parseRoutesPath, routePath } from './RoutesPage';
 import { apiService } from '../../services/api';
 
 jest.mock('../../services/api', () => ({
@@ -102,10 +102,16 @@ const unlistedRoute = makeRoute('r9', 'deep-linked');
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="current-path">{location.pathname}</div>;
+  return (
+    <>
+      <div data-testid="current-path">{location.pathname}</div>
+      <div data-testid="current-search">{location.search}</div>
+    </>
+  );
 }
 
 const currentPath = () => screen.getByTestId('current-path').textContent;
+const currentSearch = () => screen.getByTestId('current-search').textContent;
 
 function renderAt(path: string) {
   return render(
@@ -150,6 +156,42 @@ describe('parseRoutesPath', () => {
 
   it('builds paths that round-trip', () => {
     expect(parseRoutesPath(routePath('a b', 'edit'))).toEqual({ view: 'edit', routeId: 'a b' });
+  });
+});
+
+describe('parseCompare and compare paths', () => {
+  const split = (path: string) => {
+    const [pathname, search = ''] = path.split('?');
+    return { pathname, search: search ? `?${search}` : '' };
+  };
+
+  it('round-trips the compared ids, in order, through routePath', () => {
+    const path = routePath('b', 'edit', ['b', 'a', 'c']);
+    expect(path).toBe('/routes/b/edit?compare=b,a,c');
+    const { pathname, search } = split(path);
+    expect(parseRoutesPath(pathname)).toEqual({ view: 'edit', routeId: 'b' });
+    expect(parseCompare(search)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('encodes ids with commas and spaces', () => {
+    const ids = ['a,b', 'c d'];
+    expect(parseCompare(split(routePath('a,b', undefined, ids)).search)).toEqual(ids);
+  });
+
+  it('drops duplicates', () => {
+    expect(parseCompare('?compare=a,b,a,,b,c')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('is null without the parameter or with fewer than two routes', () => {
+    expect(parseCompare('')).toBeNull();
+    expect(parseCompare('?other=1')).toBeNull();
+    expect(parseCompare('?compare=a')).toBeNull();
+    expect(parseCompare('?compare=a,a')).toBeNull();
+  });
+
+  it('adds no parameter for fewer than two routes', () => {
+    expect(routePath('a', undefined, ['a'])).toBe('/routes/a');
+    expect(routePath('a', undefined, null)).toBe('/routes/a');
   });
 });
 
@@ -371,7 +413,7 @@ describe('RoutesPage query state', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(lastListParams().page).toBe(2));
     fireEvent.click(await screen.findByText('first'));
-    fireEvent.click(await screen.findByRole('button', { name: /All routes/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Routes', hidden: true }));
     expect(currentPath()).toBe('/routes');
     expect(await screen.findByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
   });
@@ -464,17 +506,109 @@ describe('RoutesPage row actions', () => {
   });
 });
 
-describe('RoutesPage rail', () => {
+describe('RoutesPage selection and comparison', () => {
   const second = makeRoute('r2', 'second');
+  const third = makeRoute('r3', 'third');
   const rail = () => screen.getByTestId('routes-rail');
-  const pageOf = (ids: string[], totalCount: number) => ({
-    data: ids.map((id) => makeRoute(id, `link-${id}`)),
-    pagination: { page: 1, pageSize: 50, totalCount, totalPages: Math.ceil(totalCount / 50) },
+  const railLinks = () => within(rail()).getAllByRole('link').map((l) => l.textContent?.match(/^\S+?(?=Active|$)/)?.[0]);
+  const box = (link: string) => screen.getByRole('checkbox', { name: `Select ${link}` });
+  const compareUrl = '/routes/r1?compare=r1,r2';
+
+  beforeEach(() => {
+    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second, third] });
   });
 
-  it('shows each rail route as a card with status and short URL but no destination', async () => {
-    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
-    renderAt('/routes/r1');
+  it('selects a route from its checkbox without opening it', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    expect(box('first')).toBeChecked();
+    expect(currentPath()).toBe('/routes');
+    expect(screen.getByTestId('routes-selected-count')).toHaveTextContent('1 selected');
+    expect(screen.queryByRole('button', { name: /Compare/ })).toBeNull();
+  });
+
+  it('keeps a selection across pages', async () => {
+    const page = (n: number, routes: any[]) => ({
+      data: routes,
+      pagination: { page: n, pageSize: 50, totalCount: 60, totalPages: 2 },
+    });
+    mockedApi.routes.list.mockImplementation(({ page: n }: any) =>
+      Promise.resolve(n === 2 ? page(2, [second]) : page(1, [listedRoute]))
+    );
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    await screen.findByText('second');
+    fireEvent.click(box('second'));
+    expect(screen.getByTestId('routes-selected-count')).toHaveTextContent('2 selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Page 1' }));
+    await screen.findByText('first');
+    expect(box('first')).toBeChecked();
+  });
+
+  it('clears the selection', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    fireEvent.click(box('second'));
+    fireEvent.click(screen.getByRole('button', { name: /Clear/ }));
+    expect(box('first')).not.toBeChecked();
+    expect(screen.queryByRole('group', { name: 'Selected routes' })).toBeNull();
+  });
+
+  it('clears the selection when the user switches workspace', async () => {
+    const { rerender } = renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    mockWorkspaceState = { workspaces: [], currentWorkspaceId: 'ws2' };
+    rerender(
+      <MemoryRouter initialEntries={['/routes']}>
+        <RoutesPage />
+        <LocationProbe />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(box('first')).not.toBeChecked());
+    expect(screen.queryByRole('group', { name: 'Selected routes' })).toBeNull();
+  });
+
+  it('compares the selected routes in the order they were selected', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('second'));
+    fireEvent.click(box('first'));
+    fireEvent.click(box('third'));
+    fireEvent.click(screen.getByRole('button', { name: /Compare/ }));
+    expect(currentPath()).toBe('/routes/r2');
+    expect(currentSearch()).toBe('?compare=r2,r1,r3');
+    expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+    expect(railLinks()).toEqual(['second', 'first', 'third']);
+    expect(within(rail()).getByRole('link', { name: /^second\b/ })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('shows no rail beside a single route, a form or the QR designer', async () => {
+    for (const path of ['/routes/r1', '/routes/new', '/routes/r1/edit', '/routes/r1/qr']) {
+      const { container, unmount } = renderAt(path);
+      await waitFor(() => expect(pageRoot(container)).toHaveClass('has-detail'));
+      await screen.findByRole('button', { name: 'Routes', hidden: true });
+      expect(screen.queryByTestId('routes-rail')).toBeNull();
+      expect(pageRoot(container)).not.toHaveClass('with-rail');
+      unmount();
+    }
+  });
+
+  it('opens a single route without a comparison from its card', async () => {
+    renderAt('/routes');
+    fireEvent.click(await screen.findByText('example.com/first'));
+    expect(currentPath()).toBe('/routes/r1');
+    expect(currentSearch()).toBe('');
+    await screen.findByRole('heading', { name: 'first' });
+    expect(screen.queryByTestId('routes-rail')).toBeNull();
+  });
+
+  it('shows each compared route with status and short URL but no destination', async () => {
+    renderAt(compareUrl);
     await screen.findByRole('heading', { name: 'first' });
     const card = within(rail()).getByRole('link', { name: /^second\b/ });
     expect(within(card).getByText('Active')).toBeInTheDocument();
@@ -482,84 +616,119 @@ describe('RoutesPage rail', () => {
     expect(within(card).queryByText(/example\.com/)).toBeNull();
   });
 
-  it('lists the routes beside a route and highlights the current one', async () => {
-    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
-    renderAt('/routes/r1');
+  it('moves between compared routes and keeps the comparison', async () => {
+    const { container } = renderAt(compareUrl);
     await screen.findByRole('heading', { name: 'first' });
-    expect(within(rail()).getByRole('link', { name: /^first\b/ })).toHaveAttribute('aria-current', 'page');
-    expect(within(rail()).getByRole('link', { name: /^second\b/ })).not.toHaveAttribute('aria-current');
-  });
-
-  it('moves to another route from the rail', async () => {
-    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
-    renderAt('/routes/r1');
-    await screen.findByRole('heading', { name: 'first' });
+    expect(pageRoot(container)).toHaveClass('with-rail');
     fireEvent.click(within(rail()).getByRole('link', { name: /^second\b/ }));
     expect(currentPath()).toBe('/routes/r2');
+    expect(currentSearch()).toBe('?compare=r1,r2');
     expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+    expect(railLinks()).toEqual(['first', 'second']);
     expect(within(rail()).getByRole('link', { name: /^second\b/ })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('returns to the table from the rail', async () => {
-    renderAt('/routes/r1');
-    fireEvent.click(await screen.findByRole('button', { name: /All routes/ }));
-    expect(currentPath()).toBe('/routes');
-    expect(await screen.findByRole('list', { name: 'Routes' })).toBeInTheDocument();
-  });
-
-  it('searches the same results as the table', async () => {
-    renderAt('/routes/r1');
+  it('offers no search or Load more in the comparison rail', async () => {
+    renderAt(compareUrl);
     await screen.findByRole('heading', { name: 'first' });
-    fireEvent.change(screen.getByLabelText('Search routes in the rail'), { target: { value: 'promo' } });
-    await waitFor(() =>
-      expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'promo', page: 1 }))
-    );
-    fireEvent.click(screen.getByRole('button', { name: /All routes/ }));
-    expect(screen.getByLabelText('Search routes')).toHaveValue('promo');
+    expect(within(rail()).queryByRole('textbox')).toBeNull();
+    expect(within(rail()).queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
-  it('keeps the table\'s filter', async () => {
-    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute] });
+  it('lists compared routes that are not on the loaded page, in URL order', async () => {
+    const far = makeRoute('r7', 'far-away');
+    const farther = makeRoute('r8', 'farther');
+    mockedApi.routes.get.mockImplementation((id: string) =>
+      id === 'r7' ? Promise.resolve(far) : id === 'r8' ? Promise.resolve(farther) : Promise.reject(new Error('nf'))
+    );
+    renderAt('/routes/r8?compare=r8,r1,r7');
+    expect(await screen.findByRole('heading', { name: 'farther' })).toBeInTheDocument();
+    await waitFor(() => expect(railLinks()).toEqual(['farther', 'first', 'far-away']));
+    expect(mockedApi.routes.get).toHaveBeenCalledWith('r7');
+    expect(mockedApi.routes.get).not.toHaveBeenCalledWith('r1');
+  });
+
+  it('drops compared routes that cannot be found', async () => {
+    renderAt('/routes/r1?compare=r1,gone,r2');
+    await screen.findByRole('heading', { name: 'first' });
+    await waitFor(() => expect(mockedApi.routes.get).toHaveBeenCalledWith('gone'));
+    await waitFor(() => expect(railLinks()).toEqual(['first', 'second']));
+    expect(currentPath()).toBe('/routes/r1');
+  });
+
+  it('is not changed by the list filter', async () => {
     renderAt('/routes');
-    fireEvent.click(await screen.findByRole('button', { name: /All statuses/ }));
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    fireEvent.click(box('second'));
+    mockedApi.routes.list.mockResolvedValue({ data: [] });
+    fireEvent.click(screen.getByRole('button', { name: /All statuses/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Blocked' }));
     await waitFor(() =>
       expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Blocked' }))
     );
-    const calls = mockedApi.routes.list.mock.calls.length;
-    fireEvent.click(await screen.findByText('first'));
-    await screen.findByTestId('routes-rail');
-    // The rail shows the table's results: no new, unfiltered request.
-    expect(mockedApi.routes.list.mock.calls.length).toBe(calls);
+    await screen.findByText('No routes found');
+    fireEvent.click(screen.getByRole('button', { name: /Compare/ }));
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(railLinks()).toEqual(['first', 'second']);
   });
 
-  it('loads the next 50 matching routes into the rail', async () => {
-    const ids = Array.from({ length: 50 }, (_, i) => `a${i}`);
-    mockedApi.routes.list.mockResolvedValue(pageOf(ids, 60));
-    renderAt('/routes/a0');
-    await screen.findByRole('heading', { name: 'link-a0' });
-    expect(within(rail()).getAllByRole('link')).toHaveLength(50);
-
-    mockedApi.routes.list.mockResolvedValue(pageOf(Array.from({ length: 10 }, (_, i) => `b${i}`), 60));
-    fireEvent.click(within(rail()).getByRole('button', { name: 'Load more' }));
-    await waitFor(() => expect(within(rail()).getAllByRole('link')).toHaveLength(60));
-    expect(mockedApi.routes.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
-    expect(within(rail()).queryByRole('button', { name: 'Load more' })).toBeNull();
+  it('returns to the list from the rail with the selection kept', async () => {
+    renderAt('/routes');
+    await screen.findByText('first');
+    fireEvent.click(box('first'));
+    fireEvent.click(box('second'));
+    fireEvent.click(screen.getByRole('button', { name: /Compare/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /All routes/ }));
+    expect(currentPath()).toBe('/routes');
+    expect(await screen.findByRole('list', { name: 'Routes' })).toBeInTheDocument();
+    expect(box('first')).toBeChecked();
+    expect(box('second')).toBeChecked();
   });
 
-  it.each(['/routes/new', '/routes/r1/edit', '/routes/r1/qr'])('is dimmed and inert on %s', async (path) => {
-    mockedApi.routes.list.mockResolvedValue({ data: [listedRoute, second] });
-    renderAt(path);
+  it.each(['/routes/r1/edit', '/routes/r1/qr'])('is dimmed and inert on %s in a comparison', async (path) => {
+    renderAt(`${path}?compare=r1,r2`);
     const link = await within(await screen.findByTestId('routes-rail')).findByRole('link', { name: /^second\b/ });
     expect(rail()).toHaveClass('inert');
     fireEvent.click(link);
     expect(currentPath()).toBe(path);
   });
 
-  it('is active beside route analytics', async () => {
-    renderAt('/routes/r1');
+  it('is active beside compared analytics', async () => {
+    renderAt(compareUrl);
     await screen.findByRole('heading', { name: 'first' });
     expect(rail()).not.toHaveClass('inert');
+  });
+
+  it('keeps the comparison while editing a compared route', async () => {
+    renderAt(compareUrl);
+    fireEvent.click(await screen.findByText('Edit Route'));
+    expect(currentPath()).toBe('/routes/r1/edit');
+    expect(currentSearch()).toBe('?compare=r1,r2');
+    await screen.findByTestId('route-form');
+    expect(rail()).toHaveClass('inert');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(currentPath()).toBe('/routes/r1');
+    expect(currentSearch()).toBe('?compare=r1,r2');
+  });
+
+  it('keeps the comparison after cancelling or saving an edit', async () => {
+    mockedApi.routes.update.mockResolvedValue(listedRoute);
+    renderAt('/routes/r1/edit?compare=r1,r2');
+    fireEvent.click(await screen.findByText('Cancel form'));
+    expect(currentSearch()).toBe('?compare=r1,r2');
+    fireEvent.click(await screen.findByText('Edit Route'));
+    fireEvent.click(await screen.findByText('Save form'));
+    await waitFor(() => expect(currentPath()).toBe('/routes/r1'));
+    expect(currentSearch()).toBe('?compare=r1,r2');
+  });
+
+  it('keeps the comparison from the QR designer back to the analytics', async () => {
+    renderAt('/routes/r1/qr?compare=r1,r2');
+    await screen.findByTestId('qr-designer');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(currentPath()).toBe('/routes/r1');
+    expect(currentSearch()).toBe('?compare=r1,r2');
   });
 });
 
