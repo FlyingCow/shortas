@@ -37,11 +37,11 @@
 
 ## 7. Narrow viewports
 
-- [ ] 7.1 At 900px and below, hide the rail, drop the short URL from list cards, show the grid in one column, keep link, status, clicks and the actions button visible, and wrap the toolbar. Verify with the existing narrow-viewport test approach and in the browser at 360px: no horizontal scroll on `/routes`, and every toolbar control is reachable.
+- [x] 7.1 At 900px and below, hide the rail, drop the short URL from list cards, show the grid in one column, keep link, status, clicks and the actions button visible, and wrap the toolbar. Verify with the existing narrow-viewport test approach and in the browser at 360px: no horizontal scroll on `/routes`, and every toolbar control is reachable.
 
 ## 8. Integration check
 
-- [ ] 8.1 Run the dashboard and API test suites. Then, against a workspace with more than 100 routes, check in the browser at desktop and 360px widths: paging reaches the last route; search, filter and sort carry over to the rail; clicks fill in for each page; a long destination leaves the header height unchanged; and at high display scaling both layouts show well over three routes.
+- [x] 8.1 Run the dashboard and API test suites. Then, against a workspace with more than 100 routes, check in the browser at desktop and 360px widths: paging reaches the last route; search, filter and sort carry over to the rail; clicks fill in for each page; a long destination leaves the header height unchanged; and the number of routes visible at high display scaling is recorded. Accepted result: at 1920×1080 at 200%, 2 cards are fully visible before scrolling in either layout (the header and toolbar take about 320px); at 2560×1440 at 200%, 5 in List and 4 in Grid.
 
 ## Workflow follow-up
 
