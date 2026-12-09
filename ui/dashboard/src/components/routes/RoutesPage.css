@@ -781,6 +781,20 @@
   min-width: 0;
 }
 
+/* No divider between the header and the stats cards, and no padding below
+   it: the stats' own top padding gives the dashboard's toolbar-to-cards gap. */
+.analytics-header.rd-header {
+  border-bottom: none;
+  padding-bottom: 0;
+  /* An older .analytics-header rule adds 2rem below the header. */
+  margin-bottom: 0;
+}
+
+/* The dashboard's spacing at the bottom of the page. */
+.routes-page .route-analytics-body {
+  padding-bottom: var(--space-xl);
+}
+
 .rd-info {
   min-width: 0;
   width: 100%;
@@ -820,10 +834,11 @@
   margin-top: 0.125rem;
 }
 
-/* Buttons under the route's link and destination start on the left. */
+/* Buttons under the route's link and destination start on the left, a
+   section's gap below them, close to the dashboard's title-to-toolbar gap. */
 .rd-header .route-actions-header {
   justify-content: flex-start;
-  margin-top: 0.875rem;
+  margin-top: var(--space-lg);
 }
 
 .rd-arrow {
@@ -936,7 +951,7 @@
   }
 
   .routes-page .analytics-header {
-    padding: 1rem;
+    padding: 1rem 1rem 0;
   }
 
   .routes-page .route-actions-header {
