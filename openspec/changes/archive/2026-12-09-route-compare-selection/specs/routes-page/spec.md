@@ -16,12 +16,17 @@ At `/routes`, the Routes page SHALL show the current workspace's routes as cards
 - **THEN** the URL becomes `/routes/<id of my-link>`, its analytics are shown, and no route rail is shown
 
 ### Requirement: Route rail beside detail views
-Above 900px, the Routes page SHALL show a narrow rail of routes beside the content only while comparing routes. A Routes view that is not part of a comparison SHALL NOT show the rail. Each rail entry SHALL show the route's link and a status indicator, and the current route SHALL be highlighted. Selecting an entry SHALL open that route's analytics and keep the comparison. The rail SHALL include a control that returns to `/routes`.
+Above 900px, the Routes page SHALL show a narrow rail of routes beside the content only while comparing routes. A Routes view that is not part of a comparison SHALL NOT show the rail. Each rail entry SHALL show the route's link and a status indicator, and the current route SHALL be highlighted. Selecting an entry SHALL open that route's analytics and keep the comparison. The rail SHALL include a control that returns to `/routes`. While the page scrolls, the rail SHALL stay in view below the top bar.
 
 #### Scenario: Move between routes
 - **GIVEN** a viewport wider than 900px comparing `alpha` and `beta`, showing `alpha`
 - **WHEN** the user selects `beta` in the rail
 - **THEN** `beta`'s analytics are shown, `beta` is highlighted in the rail, and the rail still lists `alpha` and `beta`
+
+#### Scenario: Rail stays in view while scrolling
+- **GIVEN** a viewport wider than 900px comparing `alpha` and `beta`
+- **WHEN** the user scrolls down `alpha`'s analytics
+- **THEN** the rail stays in view below the top bar and its entries can still be selected
 
 #### Scenario: Single route has no rail
 - **GIVEN** a viewport wider than 900px
@@ -117,6 +122,45 @@ When the user moves to another route from the rail, the analytics view SHALL kee
 - **GIVEN** a comparison of `alpha` and `beta` where `alpha`'s figures are still loading
 - **WHEN** the user selects `beta` and `beta`'s figures arrive before `alpha`'s
 - **THEN** `beta`'s figures stay shown when `alpha`'s arrive
+
+### Requirement: Route views scroll as one page
+On Routes views other than the list, the whole page SHALL scroll, not a pane inside it. The app footer SHALL follow the end of the route's content, spanning the content area's full width including below the rail, and SHALL NOT stay fixed over the content.
+
+#### Scenario: Footer after the analytics
+- **GIVEN** a viewport wider than 900px comparing `alpha` and `beta`
+- **WHEN** the user scrolls to the end of `alpha`'s analytics
+- **THEN** the footer appears once, after the analytics, across the full width of the content area
+
+#### Scenario: Footer on a single route
+- **GIVEN** the user opens `/routes/<id of alpha>` without a comparison
+- **WHEN** the user scrolls to the end of the analytics
+- **THEN** the footer appears once, after the analytics
+
+### Requirement: Route analytics spacing matches the Dashboard
+The route analytics view SHALL NOT draw a divider between its header and the stat cards. The gaps between the period selector and the stat cards, and below the last section, SHALL match the Dashboard page's spacing.
+
+#### Scenario: Header and stat cards
+- **GIVEN** a viewport wider than 900px
+- **WHEN** the user opens a route's analytics
+- **THEN** no divider is shown between the header and the stat cards, and the gap from the period selector to the stat cards equals the Dashboard's gap from its toolbar to its stat cards
+
+### Requirement: Each country and browser listed once
+The route analytics' top countries and browser breakdown, and the Dashboard's, SHALL list each country and each browser once, with its clicks summed over every location and browser version reported for it. Moving between routes SHALL replace these lists, never add to them.
+
+#### Scenario: Country reported for several locations
+- **GIVEN** a route whose clicks from Germany are reported for two locations, 30 and 12 clicks
+- **WHEN** the user opens its analytics
+- **THEN** Germany is listed once in the top countries with 42 clicks
+
+#### Scenario: Switching compared routes
+- **GIVEN** a comparison of `alpha` and `beta`, showing `alpha`'s top countries
+- **WHEN** the user selects `beta` and then `alpha` again
+- **THEN** the top countries list shows only `alpha`'s countries, each once, as many as before
+
+#### Scenario: Browser versions
+- **GIVEN** clicks reported for Chrome 120 and Chrome 121
+- **WHEN** the browser breakdown is shown
+- **THEN** Chrome is listed once with the clicks of both versions
 
 ## REMOVED Requirements
 

@@ -29,6 +29,12 @@ If the current route id isn't in `compareIds` the page still shows it (deep link
 
 **Narrow viewports.** The same `RoutesRail` component renders; at ≤900px CSS turns `.rp-rail.compare` into a horizontally scrolling row of compact entries above `.rp-detail` (head with search already gone; the "All routes" control is hidden there since `.rs-mobile-back` covers it). This avoids a second component.
 
+**Page layout: the window scrolls.** Detail views let `.app-main` overflow (`.app-main:has(.routes-page.has-detail)`), so the window scrolls and the app layout's footer follows the content at full width. `.rp-rail` is `position: sticky` below the top bar with a viewport-high max height and scrolls its own entries. Alternative considered: scrolling `.rp-detail` itself with its own footer — rejected because the footer then either covered only the detail or floated over the rail.
+
+**Switching keeps the analytics in place.** `RouteDetail` and `RouteConversions` keep the previous figures, dimmed with `content-refreshing`, until the next route's arrive; a request counter drops answers for a route already left. Since the detail element isn't remounted, scroll position and period survive.
+
+**Top countries and browsers merged by name.** The click API reports geography per country, continent and location, and browsers per family and version, so the same name came in several rows and produced duplicate React keys, which made the list grow on each switch. `utils/clickStats.ts` sums rows by name (`clicksByCountry`, `clicksByBrowser`) for both route analytics and the Dashboard.
+
 **Checkbox and selection bar.** A native `<input type="checkbox">` with `aria-label="Select <link>"` as the card's first child; its `onClick` calls `stopPropagation` so the card's open handler doesn't fire. The selection bar sits in `.rp-cards-header` (replacing nothing; it appears to the right of the title) with "N selected", a Clear button and, at N ≥ 2, a primary "Compare" button. Compare navigates to `routePath(selected[0].id, undefined, selectedIds)`.
 
 ## Risks / Trade-offs

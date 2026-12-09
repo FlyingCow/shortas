@@ -22,6 +22,10 @@ Run tests from `ui/dashboard` with `CI=true npx react-scripts test --watchAll=fa
 
 - [x] 3.6 Keep the analytics and conversions figures, dimmed, while the next compared route loads instead of replacing them with a loading placeholder, and ignore answers for a route already left; verify with tests that switching keeps the previous figures without a spinner until the new ones arrive, and that a slower answer for the earlier route doesn't overwrite them
 
+- [x] 3.7 Let the window scroll on Routes detail views with a sticky rail, and leave the footer to the app layout after the content at full width; verify with tests that the footer follows the content on detail, edit and QR views, and in the browser that the rail stays in view while scrolling
+- [x] 3.8 Sum top countries and browsers per name in a shared `clickStats` helper used by route analytics and the Dashboard; verify with unit tests and a test that switching compared routes back and forth leaves each country listed once
+- [x] 3.9 Remove the divider under the route analytics header and match the Dashboard's vertical spacing; verify in the browser
+
 ## 4. Narrow viewports
 
 - [x] 4.1 In `RoutesPage.css` at ≤900px, show `.rp-rail.compare` as a horizontally scrolling strip above the detail (hide its "All routes" control; keep `.rp-rail` hidden otherwise); verify in the browser at 375px that a comparison shows the strip, tapping an entry switches route, and the page doesn't scroll horizontally
