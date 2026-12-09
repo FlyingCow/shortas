@@ -501,109 +501,111 @@ const RoutesPage: React.FC = () => {
 
   return (
     <div className={`routes-page has-detail${inCompare ? ' with-rail' : ''}${inert ? ' editing' : ''}`}>
-      {inCompare && (
-        <RoutesRail
-          routes={compareRoutes}
-          currentId={routeId}
-          routeHref={(route) => (route.id ? routePath(route.id, undefined, compareIds) : '/routes')}
-          onBack={() => navigate('/routes')}
-          inert={inert}
-          iconRefreshKey={iconRefreshKey}
-        />
-      )}
+      <div className="rp-panes">
+        {inCompare && (
+          <RoutesRail
+            routes={compareRoutes}
+            currentId={routeId}
+            routeHref={(route) => (route.id ? routePath(route.id, undefined, compareIds) : '/routes')}
+            onBack={() => navigate('/routes')}
+            inert={inert}
+            iconRefreshKey={iconRefreshKey}
+          />
+        )}
 
-      <div className="rp-detail">
-        <div className="rs-mobile-back">
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            onClick={() => navigate('/routes')}
-          >
-            <ChevronLeft size={16} />
-            Routes
-          </button>
-        </div>
-        {readOnly && <div className="rp-detail-notice"><SuspendedWorkspaceHint /></div>}
-        {routeId && !activeRoute ? (
-          <div className="welcome-content">
-            <LoadingSpinner />
+        <div className="rp-detail">
+          <div className="rs-mobile-back">
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => navigate('/routes')}
+            >
+              <ChevronLeft size={16} />
+              Routes
+            </button>
           </div>
-        ) : qrDesignerRoute ? (() => {
-          const domain = qrDesignerRoute.domain?.name ?? '';
-          const link = (qrDesignerRoute.link ?? '').replace(/^\//, '');
-          const qrUrl = domain ? `http://${domain}/${link}` : '';
-          return (
+          {readOnly && <div className="rp-detail-notice"><SuspendedWorkspaceHint /></div>}
+          {routeId && !activeRoute ? (
+            <div className="welcome-content">
+              <LoadingSpinner />
+            </div>
+          ) : qrDesignerRoute ? (() => {
+            const domain = qrDesignerRoute.domain?.name ?? '';
+            const link = (qrDesignerRoute.link ?? '').replace(/^\//, '');
+            const qrUrl = domain ? `http://${domain}/${link}` : '';
+            return (
+              <div className="route-qr-content" style={{ padding: '1.5rem' }}>
+                <div className="route-qr-header" style={{ marginBottom: '1rem' }}>
+                  <h2 style={{ margin: '0 0 0.25rem 0', fontSize: '1.25rem' }}>QR Code</h2>
+                  {qrUrl && <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)' }}>{qrUrl}</p>}
+                </div>
+                {qrUrl ? (
+                  <QRCodeDesigner
+                    url={qrUrl}
+                    routeId={qrDesignerRoute.id}
+                    ownerId={qrDesignerRoute.properties?.ownerId}
+                  />
+                ) : (
+                  <div className="db-empty" style={{ padding: '3rem 2rem' }}>
+                    <p>This route has no domain. Assign a domain to generate a QR code URL.</p>
+                  </div>
+                )}
+                <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => navigate(parentPath)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            );
+          })() : isEditing ? (
             <div className="route-qr-content" style={{ padding: '1.5rem' }}>
               <div className="route-qr-header" style={{ marginBottom: '1rem' }}>
-                <h2 style={{ margin: '0 0 0.25rem 0', fontSize: '1.25rem' }}>QR Code</h2>
-                {qrUrl && <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)' }}>{qrUrl}</p>}
+                <h2 style={{ margin: '0 0 0.25rem 0', fontSize: '1.25rem' }}>
+                  {editingRoute ? 'Edit Route' : 'Create New Route'}
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+                  {editingRoute ? 'Update destination and options' : 'Set up a new shortened link'}
+                </p>
               </div>
-              {qrUrl ? (
-                <QRCodeDesigner
-                  url={qrUrl}
-                  routeId={qrDesignerRoute.id}
-                  ownerId={qrDesignerRoute.properties?.ownerId}
-                />
-              ) : (
-                <div className="db-empty" style={{ padding: '3rem 2rem' }}>
-                  <p>This route has no domain. Assign a domain to generate a QR code URL.</p>
-                </div>
-              )}
-              <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => navigate(parentPath)}
-                >
-                  Cancel
-                </button>
-              </div>
+              <RouteForm
+                route={editingRoute}
+                domains={domains}
+                workspaces={workspaces}
+                showWorkspace
+                onSave={async (formData) => {
+                  let savedId: string | undefined;
+                  if (editingRoute?.id) {
+                    await apiService.routes.update(editingRoute.id, formData);
+                    savedId = editingRoute.id;
+                  } else {
+                    const created = await apiService.routes.create(formData);
+                    savedId = created?.id;
+                  }
+                  // Fetch the saved route again unless the reloaded page has it.
+                  if (savedId) forgetFetched(savedId);
+                  await data.reload();
+                  navigate(savedId ? routePath(savedId, undefined, keepCompare) : '/routes');
+                  scheduleIconRefresh();
+                }}
+                onCancel={() => navigate(parentPath)}
+              />
             </div>
-          );
-        })() : isEditing ? (
-          <div className="route-qr-content" style={{ padding: '1.5rem' }}>
-            <div className="route-qr-header" style={{ marginBottom: '1rem' }}>
-              <h2 style={{ margin: '0 0 0.25rem 0', fontSize: '1.25rem' }}>
-                {editingRoute ? 'Edit Route' : 'Create New Route'}
-              </h2>
-              <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                {editingRoute ? 'Update destination and options' : 'Set up a new shortened link'}
-              </p>
-            </div>
-            <RouteForm
-              route={editingRoute}
-              domains={domains}
+          ) : selectedRoute ? (
+            <RouteDetail
+              route={selectedRoute}
+              readOnly={readOnly}
+              workspaceId={currentWorkspaceId}
               workspaces={workspaces}
-              showWorkspace
-              onSave={async (formData) => {
-                let savedId: string | undefined;
-                if (editingRoute?.id) {
-                  await apiService.routes.update(editingRoute.id, formData);
-                  savedId = editingRoute.id;
-                } else {
-                  const created = await apiService.routes.create(formData);
-                  savedId = created?.id;
-                }
-                // Fetch the saved route again unless the reloaded page has it.
-                if (savedId) forgetFetched(savedId);
-                await data.reload();
-                navigate(savedId ? routePath(savedId, undefined, keepCompare) : '/routes');
-                scheduleIconRefresh();
-              }}
-              onCancel={() => navigate(parentPath)}
+              analyticsPaused={analyticsPaused}
+              onEdit={handleEditRoute}
+              onQr={handleOpenQr}
             />
-          </div>
-        ) : selectedRoute ? (
-          <RouteDetail
-            route={selectedRoute}
-            readOnly={readOnly}
-            workspaceId={currentWorkspaceId}
-            workspaces={workspaces}
-            analyticsPaused={analyticsPaused}
-            onEdit={handleEditRoute}
-            onQr={handleOpenQr}
-          />
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </div>
   );

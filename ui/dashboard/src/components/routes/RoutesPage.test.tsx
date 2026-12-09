@@ -205,6 +205,15 @@ describe('RoutesPage URL views', () => {
     expect(screen.queryByTestId('routes-rail')).toBeNull();
   });
 
+  it.each(['/routes', '/routes/r1', '/routes/r1?compare=r1,r2', '/routes/new', '/routes/r1/edit', '/routes/r1/qr'])(
+    'leaves the footer to the app layout, after the content, on %s',
+    async (path) => {
+      renderAt(path);
+      await waitFor(() => expect(mockedApi.routes.list).toHaveBeenCalled());
+      expect(screen.queryByRole('contentinfo')).toBeNull();
+    }
+  );
+
   it('remembers the grid layout once chosen', async () => {
     const first = renderAt('/routes');
     expect(await screen.findByRole('list', { name: 'Routes' })).not.toHaveClass('rp-cards-grid');
@@ -721,6 +730,77 @@ describe('RoutesPage selection and comparison', () => {
     fireEvent.click(await screen.findByText('Save form'));
     await waitFor(() => expect(currentPath()).toBe('/routes/r1'));
     expect(currentSearch()).toBe('?compare=r1,r2');
+  });
+
+  // Daily stats per route, answered when the test says so.
+  const deferDailyStats = () => {
+    const pending: Record<string, (rows: any[]) => void> = {};
+    mockedApi.clickstream.getDailyStats.mockImplementation(
+      ({ routeId }: any) => new Promise((resolve) => { pending[routeId] = resolve; })
+    );
+    return pending;
+  };
+  const day = (clicks: number) => [
+    { date: '2026-12-01', total_clicks: clicks, unique_clicks: clicks, bot_clicks: 0, human_clicks: clicks },
+  ];
+  const totalClicks = () => screen.getByTestId('route-total-clicks').textContent;
+
+  it('keeps the previous figures in place while the next compared route loads', async () => {
+    const pending = deferDailyStats();
+    renderAt(compareUrl);
+    await waitFor(() => expect(pending.r1).toBeDefined());
+    await act(async () => pending.r1(day(11)));
+    await waitFor(() => expect(totalClicks()).toBe('11'));
+
+    fireEvent.click(within(rail()).getByRole('link', { name: /^second\b/ }));
+    expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+    // No spinner in place of the figures: the page keeps its height.
+    expect(screen.queryByText('Loading analytics...')).toBeNull();
+    expect(totalClicks()).toBe('11');
+    expect(screen.getByTestId('route-analytics-body')).toHaveClass('content-refreshing');
+
+    await waitFor(() => expect(pending.r2).toBeDefined());
+    await act(async () => pending.r2(day(22)));
+    await waitFor(() => expect(totalClicks()).toBe('22'));
+  });
+
+  it('shows only the current route\'s countries, each once, when moving between compared routes', async () => {
+    const geo = (country: string, location: string, total_clicks: number) => ({
+      country, continent: 'EU', location, total_clicks, unique_clicks: total_clicks, unique_ips: total_clicks,
+    });
+    const byRoute: Record<string, any[]> = {
+      r1: [geo('de', 'Berlin', 5), geo('de', 'Munich', 3), geo('fr', 'Paris', 2)],
+      r2: [geo('us', 'Austin', 4), geo('us', 'Boston', 1), geo('es', 'Madrid', 1)],
+    };
+    mockedApi.clickstream.getDailyStats.mockResolvedValue(day(10));
+    mockedApi.clickstream.getGeographicStats.mockImplementation(({ routeId }: any) => Promise.resolve(byRoute[routeId]));
+    const countries = () =>
+      within(screen.getByRole('list', { name: 'Top countries' })).getAllByRole('listitem').map((row) => row.textContent);
+
+    renderAt(compareUrl);
+    await waitFor(() => expect(countries()).toEqual(['1Germany880%', '2France220%']));
+
+    for (const [link, expected] of [
+      ['second', ['1United States550%', '2Spain110%']],
+      ['first', ['1Germany880%', '2France220%']],
+      ['second', ['1United States550%', '2Spain110%']],
+    ] as const) {
+      fireEvent.click(within(rail()).getByRole('link', { name: new RegExp(`^${link}\\b`) }));
+      await waitFor(() => expect(countries()).toEqual(expected));
+    }
+  });
+
+  it('ignores a slower answer for the route the user left', async () => {
+    const pending = deferDailyStats();
+    renderAt(compareUrl);
+    await waitFor(() => expect(pending.r1).toBeDefined());
+    const firstAnswer = pending.r1;
+    fireEvent.click(within(rail()).getByRole('link', { name: /^second\b/ }));
+    await waitFor(() => expect(pending.r2).toBeDefined());
+    await act(async () => pending.r2(day(22)));
+    await waitFor(() => expect(totalClicks()).toBe('22'));
+    await act(async () => firstAnswer(day(11)));
+    expect(totalClicks()).toBe('22');
   });
 
   it('keeps the comparison from the QR designer back to the analytics', async () => {

@@ -20,6 +20,8 @@ Run tests from `ui/dashboard` with `CI=true npx react-scripts test --watchAll=fa
 - [x] 3.4 Carry `compareIds` through Edit, QR, Cancel/Escape to parent and save navigations so the comparison and dimmed rail persist; verify with tests that edit inside a comparison shows the dimmed rail and Escape returns to `/routes/<id>?compare=…`
 - [x] 3.5 Make a single card click / link open `/routes/<id>` with no `compare` parameter; verify with the existing "Open a route" test asserting no `routes-rail` is rendered
 
+- [x] 3.6 Keep the analytics and conversions figures, dimmed, while the next compared route loads instead of replacing them with a loading placeholder, and ignore answers for a route already left; verify with tests that switching keeps the previous figures without a spinner until the new ones arrive, and that a slower answer for the earlier route doesn't overwrite them
+
 ## 4. Narrow viewports
 
 - [x] 4.1 In `RoutesPage.css` at ≤900px, show `.rp-rail.compare` as a horizontally scrolling strip above the detail (hide its "All routes" control; keep `.rp-rail` hidden otherwise); verify in the browser at 375px that a comparison shows the strip, tapping an entry switches route, and the page doesn't scroll horizontally

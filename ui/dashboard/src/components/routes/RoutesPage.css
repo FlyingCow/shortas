@@ -601,11 +601,22 @@
 }
 
 /* ===== DETAIL VIEWS, WITH THE RAIL WHILE COMPARING ===== */
+/* The detail views scroll with the window, as one page, so the app's footer
+   follows their content under both the rail and the detail. */
 .routes-page.has-detail {
-  display: flex;
-  height: calc(100vh - var(--topbar-height));
-  height: calc(100dvh - var(--topbar-height));
   background: var(--bg-primary);
+}
+
+/* .app-main is a scroll container that never scrolls (it grows with its
+   content); it would hold the rail in place instead of the window. */
+.app-main:has(.routes-page.has-detail) {
+  overflow: visible;
+}
+
+/* The rail and the detail, side by side. */
+.rp-panes {
+  display: flex;
+  align-items: flex-start;
 }
 
 .rp-rail {
@@ -613,7 +624,12 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border-primary);
+  /* Stays in view under the top bar while the page scrolls; its own list
+     scrolls when there are more routes than fit. */
+  position: sticky;
+  top: var(--topbar-height);
+  max-height: calc(100vh - var(--topbar-height));
+  max-height: calc(100dvh - var(--topbar-height));
   background: var(--bg-primary);
   transition: opacity var(--transition-normal);
 }
@@ -739,7 +755,11 @@
 .rp-detail {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
+}
+
+/* The divider runs the full height of the detail, however short the rail. */
+.with-rail .rp-detail {
+  border-left: 1px solid var(--border-primary);
 }
 
 .rp-detail .analytics-content {
@@ -856,7 +876,8 @@
   .rp-rail.compare {
     display: block;
     width: auto;
-    border-right: none;
+    position: static;
+    max-height: none;
     border-bottom: 1px solid var(--border-primary);
   }
 
@@ -875,13 +896,12 @@
     max-width: 220px;
   }
 
-  .routes-page.has-detail {
+  .rp-panes {
     display: block;
-    height: auto;
   }
 
-  .rp-detail {
-    overflow: visible;
+  .with-rail .rp-detail {
+    border-left: none;
   }
 
   .rs-mobile-back {

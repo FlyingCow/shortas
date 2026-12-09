@@ -105,6 +105,19 @@ The rail shown during a comparison SHALL NOT offer a search field or a control t
 - **WHEN** the comparison opens
 - **THEN** the rail lists both active routes and offers no search field or "Load more"
 
+### Requirement: Switching compared routes keeps the analytics in place
+When the user moves to another route from the rail, the analytics view SHALL keep its scroll position and chosen period, and SHALL keep showing the previous route's figures, visibly marked as updating, until the new route's figures arrive. Figures that arrive for a route the user has already left SHALL NOT be shown.
+
+#### Scenario: Switch while scrolled down
+- **GIVEN** a comparison of `alpha` and `beta`, scrolled down to `alpha`'s charts with the 30 days period chosen
+- **WHEN** the user selects `beta` in the rail
+- **THEN** the view stays at the same scroll position with the 30 days period, shows `alpha`'s figures as updating, and then shows `beta`'s figures there
+
+#### Scenario: Slow answer for the route left behind
+- **GIVEN** a comparison of `alpha` and `beta` where `alpha`'s figures are still loading
+- **WHEN** the user selects `beta` and `beta`'s figures arrive before `alpha`'s
+- **THEN** `beta`'s figures stay shown when `alpha`'s arrive
+
 ## REMOVED Requirements
 
 ### Requirement: Rail follows the list's results
